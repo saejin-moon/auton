@@ -6,9 +6,11 @@ pub mod compare;
 pub mod graphs;
 pub mod index;
 pub mod raster;
+pub mod server;
 pub mod store;
 pub mod svg;
 pub mod translate;
+pub mod views;
 
 pub use cluster::{ClusterTransition, CommunityCluster, CommunityLayer};
 pub use compare::{ComparePayload, CompareYearPoint, build_comparison, format_repro_command};
@@ -18,6 +20,7 @@ pub use graphs::{
 };
 pub use index::{AgentYearRecord, AssemblyYearRecord, RunIndex};
 pub use raster::{RasterLayer, RasterOutput, render_raster};
+pub use server::{build_router, serve};
 pub use store::{HydratedYear, RunSlot, WorldStore};
 pub use svg::{render_assembly_svg, render_glyph_svg};
 pub use translate::{
