@@ -2,13 +2,22 @@
 //! Strictly zero LLMs, zero outbound network/cloud calls, zero simulation state mutation.
 
 pub mod cluster;
+pub mod compare;
+pub mod graphs;
 pub mod index;
+pub mod raster;
 pub mod store;
 pub mod svg;
 pub mod translate;
 
 pub use cluster::{ClusterTransition, CommunityCluster, CommunityLayer};
+pub use compare::{ComparePayload, CompareYearPoint, build_comparison, format_repro_command};
+pub use graphs::{
+    AgentNetworkPayload, CultureNetworkPayload, EvolutionPoint, GraphEdge, GraphNode,
+    HabitTraditionItem, LexiconGlossaryItem, build_agent_network, build_culture_network,
+};
 pub use index::{AgentYearRecord, AssemblyYearRecord, RunIndex};
+pub use raster::{RasterLayer, RasterOutput, render_raster};
 pub use store::{HydratedYear, RunSlot, WorldStore};
 pub use svg::{render_assembly_svg, render_glyph_svg};
 pub use translate::{
