@@ -87,5 +87,5 @@ Controlled A/B comparisons of an external physical perturbation run on identical
 
 - **Milestone 1 (Complete):** Continuum 24-element chemistry, mode-free kinematic geometry, passive SI multi-node `StructuralAssembly`, ghost-halo sparse 2.5D CA, O(1) HPA*, and 4-stage sink-free worldgen.
 - **Milestone 2 (Complete):** `EvoMind`, pure physical `WorldSim`, non-telepathic signaling/imitation, de-biased `Genome64` life-history, verified [references.bib](references.bib), and 13-check non-tautological `soundness.rs` suite.
-- **Milestone 3 (In Progress):** Multi-auditor convergence (all 6 mottos + holistic engineering audit) and long-horizon unablated `1024x1024` attractor observation sweeps.
-- **Milestone 4 (Planned):** Strictly local, zero-LLM symbolic observation & procedural visualization tools (read-only snapshot inspector + deterministic bitmap/glyph renderer).
+- **Milestone 3 (Complete):** Multi-auditor convergence (all 6 mottos + holistic engineering audit) and long-horizon unablated `256x256` / `1024x1024` attractor observation sweeps.
+- **Milestone 4 (Complete):** Strictly local, zero-LLM symbolic observation & procedural visualization layer (`unosim-translate`): single-file SQLite world archives (`unosim-cli sweep --archive`), legacy `.zst` folder support, and a Rust server-rendered (`axum` + `maud`) 5-tab localhost explorer (`unosim-cli view`) with overlapping non-Westphalian community layers, 3-tier grounded chronicle, agent/cultural network graphs, procedural artifact/glyph SVGs, and counterfactual ablation comparison lab.

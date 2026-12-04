@@ -25,7 +25,6 @@ struct PageQuery {
     year: Option<u32>,
     mode: Option<String>,
     category: Option<String>,
-    run: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

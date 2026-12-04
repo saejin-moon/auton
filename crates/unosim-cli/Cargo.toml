@@ -10,4 +10,6 @@ unosim-ca.workspace = true
 unosim-mind.workspace = true
 unosim-worldgen.workspace = true
 unosim-sim.workspace = true
+unosim-translate.workspace = true
 clap.workspace = true
+tokio.workspace = true
