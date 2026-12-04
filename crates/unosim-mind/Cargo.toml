@@ -1,0 +1,10 @@
+[package]
+name = "unosim-mind"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+unosim-core.workspace = true
+unosim-ca.workspace = true
+serde.workspace = true

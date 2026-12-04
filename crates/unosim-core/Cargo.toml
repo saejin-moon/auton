@@ -1,0 +1,13 @@
+[package]
+name = "unosim-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+bincode.workspace = true
+zstd.workspace = true
+blake3.workspace = true
+bitflags.workspace = true
+libm.workspace = true

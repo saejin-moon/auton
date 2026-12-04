@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/unosim-core",
+    "crates/unosim-ca",
+    "crates/unosim-mind",
+    "crates/unosim-worldgen",
+    "crates/unosim-sim",
+    "crates/unosim-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+unosim-core = { path = "crates/unosim-core" }
+unosim-ca = { path = "crates/unosim-ca" }
+unosim-mind = { path = "crates/unosim-mind" }
+unosim-worldgen = { path = "crates/unosim-worldgen" }
+unosim-sim = { path = "crates/unosim-sim" }
+
+serde = { version = "1", features = ["derive"] }
+bincode = "1.3"
+zstd = "0.13"
+blake3 = "1.5"
+rayon = "1.10"
+clap = { version = "4.5", features = ["derive"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+bitflags = { version = "2.6", features = ["serde"] }
+libm = "0.2"

@@ -1,0 +1,10 @@
+/target/
+**/*.rs.bk
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.zst
+*.snap
+.DS_Store
+.superpowers/

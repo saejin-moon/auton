@@ -1,0 +1,13 @@
+[package]
+name = "unosim-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+unosim-core.workspace = true
+unosim-ca.workspace = true
+unosim-mind.workspace = true
+unosim-worldgen.workspace = true
+unosim-sim.workspace = true
+clap.workspace = true
