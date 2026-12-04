@@ -4006,6 +4006,11 @@ where
         sim.yearly_peaks = YearlyPeakTelemetry::default();
         for _ in 0..TICKS_PER_YEAR {
             sim.step_tick(parallel, &mut due_scratch, Some(&mut prov));
+            if prov.ram_len() >= 4096 {
+                let batch = prov.drain_all();
+                arch.write_provenance_batch(&batch)
+                    .map_err(|e| format!("write y{yr} provenance batch: {e}"))?;
+            }
         }
         let ys = sim.collect_yearly_summary(yr);
         let kf = crate::archive::encode_keyframe_zst(&sim.to_dynamic_keyframe(), 3)

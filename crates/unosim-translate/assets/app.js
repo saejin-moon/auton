@@ -140,11 +140,14 @@
     }
 
     async function loadYearData(yr) {
+      const reqYear = yr;
       const baseP = ensureRaster(yr, baseLayer);
       const heatPs = heatBoxes.filter((b) => b.checked).map((b) => ensureRaster(yr, b.dataset.heatmap));
       const ovP = fetch(`/api/year/${yr}/overlay?run=primary`).then((r) => (r.ok ? r.json() : null));
       await Promise.all([baseP, ...heatPs]);
-      overlay = await ovP;
+      const nextOv = await ovP;
+      if (reqYear !== currentYear) return;
+      overlay = nextOv;
       renderMap();
     }
 
@@ -191,9 +194,10 @@
           ctx.stroke();
           ctx.setLineDash([]);
           const [cx, cy] = worldToScreen(c.centroid[0], c.centroid[1]);
+          const yOff = c.layer === "dialect" ? 10 : c.layer === "spatial" ? 22 : -4;
           ctx.fillStyle = st.stroke;
           ctx.font = "11px ui-monospace, monospace";
-          ctx.fillText(`${c.id} (${c.member_count})`, cx + 4, cy - 4);
+          ctx.fillText(`${c.id} (${c.member_count})`, cx + 4, cy + yOff);
           ctx.restore();
         }
 
@@ -249,8 +253,21 @@
 
     async function loadInspectorPartial(url) {
       if (!drawer) return;
-      drawer.innerHTML = "<p style='color:#94a3b8'>Loading…</p>";
+      drawer.textContent = "Loading…";
       const r = await fetch(url);
+      if (!r.ok) {
+        drawer.innerHTML = "";
+        const card = document.createElement("div");
+        card.className = "card";
+        const p = document.createElement("p");
+        p.style.color = "#f59e0b";
+        p.textContent = `No record found (${r.status}) for this selection.`;
+        card.appendChild(p);
+        drawer.appendChild(card);
+        selectedPath = null;
+        renderMap();
+        return;
+      }
       drawer.innerHTML = await r.text();
       const pathEl = drawer.querySelector("[data-path-json]");
       if (pathEl) {
@@ -315,16 +332,22 @@
       const hitRadius = Math.max(3.5, 9.0 / cam.zoom);
 
       if (overlay) {
-        for (const ag of overlay.agents || []) {
-          if (Math.hypot(ag.x - wx, ag.y - wy) <= hitRadius) {
-            loadInspectorPartial(`/partial/agent/${ag.id}?year=${currentYear}&mode=${MODE}`);
-            return;
+        const showAgents = markerBoxes.find((b) => b.dataset.marker === "agents")?.checked;
+        if (showAgents) {
+          for (const ag of overlay.agents || []) {
+            if (Math.hypot(ag.x - wx, ag.y - wy) <= hitRadius) {
+              loadInspectorPartial(`/partial/agent/${ag.id}?year=${currentYear}&mode=${MODE}`);
+              return;
+            }
           }
         }
-        for (const a of overlay.assemblies || []) {
-          if (Math.hypot(a.x - wx, a.y - wy) <= hitRadius) {
-            loadInspectorPartial(`/partial/assembly/${a.id}?year=${currentYear}&mode=${MODE}`);
-            return;
+        const showAsm = markerBoxes.find((b) => b.dataset.marker === "assemblies")?.checked;
+        if (showAsm) {
+          for (const a of overlay.assemblies || []) {
+            if (Math.hypot(a.x - wx, a.y - wy) <= hitRadius) {
+              loadInspectorPartial(`/partial/assembly/${a.id}?year=${currentYear}&mode=${MODE}`);
+              return;
+            }
           }
         }
         const enabledComms = new Set(commBoxes.filter((b) => b.checked).map((b) => b.dataset.comm));
@@ -361,11 +384,18 @@
     const params = new URLSearchParams(window.location.search);
     const fx = params.get("focus_x");
     const fy = params.get("focus_y");
+    const inspectComm = params.get("inspect_community");
     if (fx !== null && fy !== null) {
-      cam.x = parseFloat(fx) || cam.x;
-      cam.y = parseFloat(fy) || cam.y;
-      cam.zoom = Math.max(cam.zoom, 3.0);
-      loadInspectorPartial(`/partial/tile?year=${currentYear}&x=${Math.floor(cam.x)}&y=${Math.floor(cam.y)}&mode=${MODE}`);
+      const fxNum = Number(fx);
+      const fyNum = Number(fy);
+      if (Number.isFinite(fxNum) && Number.isFinite(fyNum)) {
+        cam.x = Math.max(0, Math.min(worldW - 1, fxNum));
+        cam.y = Math.max(0, Math.min(worldH - 1, fyNum));
+        cam.zoom = Math.max(cam.zoom, 3.0);
+        loadInspectorPartial(`/partial/tile?year=${currentYear}&x=${Math.floor(cam.x)}&y=${Math.floor(cam.y)}&mode=${MODE}`);
+      }
+    } else if (inspectComm) {
+      loadInspectorPartial(`/partial/community/${encodeURIComponent(inspectComm)}?year=${currentYear}&mode=${MODE}`);
     }
     loadYearData(currentYear);
   }
@@ -520,9 +550,22 @@
       if (!nd || !drawer) return;
       if (nd.entity_url) {
         const res = await fetch(`${nd.entity_url}&mode=${MODE}`);
-        drawer.innerHTML = await res.text();
+        if (res.ok) {
+          drawer.innerHTML = await res.text();
+        } else {
+          drawer.textContent = `Could not load inspector (${res.status}).`;
+        }
       } else {
-        drawer.innerHTML = `<div class="card"><h3>${nd.label}</h3><p>${nd.detail}</p></div>`;
+        drawer.innerHTML = "";
+        const card = document.createElement("div");
+        card.className = "card";
+        const h3 = document.createElement("h3");
+        h3.textContent = nd.label || "";
+        const p = document.createElement("p");
+        p.textContent = nd.detail || "";
+        card.appendChild(h3);
+        card.appendChild(p);
+        drawer.appendChild(card);
       }
     });
     edgeChecks.forEach((c) => c.addEventListener("change", drawGraph));
@@ -545,11 +588,18 @@
       c.width = Math.max(240, Math.floor(r.width));
       c.height = Math.max(240, Math.floor(r.height));
     }
-    function drawOne(canvas, raster) {
+    function drawOne(canvas, raster, label) {
       const ctx = canvas.getContext("2d");
       ctx.fillStyle = "#090c10";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
-      if (!raster) return;
+      if (!raster) {
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "13px ui-monospace, monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(`Year Y${String(currentYear).padStart(3, "0")} not present in ${label} archive`, canvas.width / 2, canvas.height / 2);
+        ctx.textAlign = "left";
+        return;
+      }
       const baseScale = Math.min(canvas.width / raster.width, canvas.height / raster.height) * 0.94 * cam.zoom;
       const dw = raster.width * baseScale;
       const dh = raster.height * baseScale;
@@ -557,7 +607,7 @@
       const dy = (canvas.height - dh) / 2 + cam.oy;
       ctx.drawImage(raster.canvas, dx, dy, dw, dh);
     }
-    function drawBoth() { drawOne(labA, rA); drawOne(labB, rB); }
+    function drawBoth() { drawOne(labA, rA, "Primary"); drawOne(labB, rB, "Compare"); }
     async function loadBoth() {
       const layer = layerSel ? layerSel.value : "terrain";
       [rA, rB] = await Promise.all([
@@ -584,5 +634,21 @@
     window.addEventListener("mouseup", () => { drag = null; });
     if (layerSel) layerSel.addEventListener("change", loadBoth);
     loadBoth();
+  }
+
+  // --- CULTURE SEARCHABLE TABLES ---
+  const cultureSearch = document.getElementById("culture-search");
+  if (cultureSearch) {
+    const tables = Array.from(document.querySelectorAll("table[data-culture-filter='true']"));
+    cultureSearch.addEventListener("input", () => {
+      const q = cultureSearch.value.trim().toLowerCase();
+      for (const tbl of tables) {
+        const rows = tbl.querySelectorAll("tbody tr");
+        for (const tr of rows) {
+          const hit = !q || (tr.textContent || "").toLowerCase().includes(q);
+          tr.style.display = hit ? "" : "none";
+        }
+      }
+    });
   }
 })();

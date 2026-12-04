@@ -213,21 +213,31 @@ pub fn chronicle_tab(
     has_compare: bool,
     entries: &[ChronicleEntry],
     category_filter: Option<&str>,
+    entity_filter: Option<&str>,
 ) -> Markup {
     let cats = ["Demographic", "Ecological/Epidemic", "Thermal/Material", "Communal", "Evolution"];
     let filtered: Vec<&ChronicleEntry> = entries
         .iter()
         .filter(|e| category_filter.map(|f| f.is_empty() || e.category == f).unwrap_or(true))
+        .filter(|e| {
+            entity_filter
+                .map(|ef| ef.is_empty() || e.entity_ref.as_deref() == Some(ef))
+                .unwrap_or(true)
+        })
         .collect();
     let content = html! {
         div class="page-wrap" {
             div class="card" {
                 h3 { "World Chronicle · " (filtered.len()) " Events" }
                 div class="filter-row" {
-                    a href=(format!("/chronicle?year={year}&mode={}", mode.key())) class=(if category_filter.unwrap_or("").is_empty() { "pill ok" } else { "pill" }) { "All" }
+                    a href=(format!("/chronicle?year={year}&mode={}", mode.key())) class=(if category_filter.unwrap_or("").is_empty() && entity_filter.unwrap_or("").is_empty() { "pill ok" } else { "pill" }) { "All" }
                     @for cat in cats {
                         a href=(format!("/chronicle?year={year}&mode={}&category={cat}", mode.key()))
                           class=(if category_filter == Some(cat) { "pill ok" } else { "pill" }) { (cat) }
+                    }
+                    @if let Some(ef) = entity_filter.filter(|s| !s.is_empty()) {
+                        span class="pill ok" { "Entity: " (ef) }
+                        a href=(format!("/chronicle?year={year}&mode={}", mode.key())) class="pill" { "Clear Entity" }
                     }
                     @if !index.has_localized_peaks {
                         span class="pill warn" { "Legacy .zst mode: intra-year peaks are unlocalized world-wide records" }
@@ -243,6 +253,14 @@ pub fn chronicle_tab(
                             @if let Some((x, y)) = e.location {
                                 a class="pill ok" href=(format!("/?year={}&mode={}&focus_x={x}&focus_y={y}", e.year, mode.key())) {
                                     "Jump to (" (x) ", " (y) ")"
+                                }
+                            }
+                            @if let Some(ref er) = e.entity_ref {
+                                a class="pill ok" href=(format!("/?year={}&mode={}&inspect_community={er}", e.year, mode.key())) {
+                                    "Inspect " (er)
+                                }
+                                a class="pill" href=(format!("/chronicle?year={year}&mode={}&entity={er}", mode.key())) {
+                                    "Filter " (er)
                                 }
                             }
                         }
@@ -285,6 +303,45 @@ fn render_svg_line_chart(title: &str, pts: &[(u32, f32)], color: &str, y_min: f3
     s
 }
 
+fn render_svg_dual_chart(title: &str, pts_a: &[(u32, f32)], pts_b: &[(u32, f32)], y_min: f32, y_max: f32) -> String {
+    let w = 420.0_f32;
+    let h = 140.0_f32;
+    let pad = 24.0_f32;
+    let span = (y_max - y_min).max(1e-4);
+    let mut s = String::with_capacity(768);
+    let _ = write!(s, "<svg viewBox=\"0 0 420 140\" class=\"chart-svg\">");
+    let _ = write!(
+        s,
+        "<text x=\"10\" y=\"16\" fill=\"#94a3b8\" font-size=\"11\" font-family=\"ui-monospace,monospace\">{title}</text>"
+    );
+    let _ = write!(
+        s,
+        "<text x=\"262\" y=\"16\" fill=\"#38bdf8\" font-size=\"10\" font-family=\"ui-monospace,monospace\">■ Primary</text><text x=\"338\" y=\"16\" fill=\"#f59e0b\" font-size=\"10\" font-family=\"ui-monospace,monospace\">■ Compare</text>"
+    );
+    let draw_series = |out: &mut String, pts: &[(u32, f32)], color: &str, dash: &str| {
+        if pts.len() >= 2 {
+            let mut poly = String::new();
+            for (i, &(_, v)) in pts.iter().enumerate() {
+                let x = pad + (i as f32 / (pts.len() - 1) as f32) * (w - 2.0 * pad);
+                let y = (h - pad) - ((v - y_min) / span).clamp(0.0, 1.0) * (h - 2.0 * pad - 12.0);
+                let _ = write!(poly, "{x:.1},{y:.1} ");
+            }
+            let _ = write!(
+                out,
+                "<polyline fill=\"none\" stroke=\"{color}\" stroke-width=\"2\" stroke-dasharray=\"{dash}\" points=\"{poly}\"/>"
+            );
+        } else if let Some(&(_, v)) = pts.first() {
+            let x = w * 0.5;
+            let y = (h - pad) - ((v - y_min) / span).clamp(0.0, 1.0) * (h - 2.0 * pad - 12.0);
+            let _ = write!(out, "<circle cx=\"{x:.1}\" cy=\"{y:.1}\" r=\"3.5\" fill=\"{color}\"/>");
+        }
+    };
+    draw_series(&mut s, pts_a, "#38bdf8", "");
+    draw_series(&mut s, pts_b, "#f59e0b", "5,3");
+    s.push_str("</svg>");
+    s
+}
+
 pub fn network_tab(
     index: &RunIndex,
     year: u32,
@@ -318,6 +375,9 @@ pub fn network_tab(
                     label class="layer-opt" { input type="checkbox" data-edge-kind="tom_positive" checked; "TomModel Positive/Attachment" }
                     label class="layer-opt" { input type="checkbox" data-edge-kind="tom_fear" checked; "TomModel Fear" }
                     label class="layer-opt" { input type="checkbox" data-edge-kind=(lineage_edge_kind) checked; "Lineage / Genetic Similarity" }
+                    @if net.lineage_mode != "exact_provenance" {
+                        label class="layer-opt" { input type="checkbox" data-edge-kind="co_parent" checked; "Co-Parent Links" }
+                    }
                     label class="layer-opt" { input type="checkbox" data-edge-kind="dialect"; "Shared Dialect" }
                 }
                 div class="grid-2" {
@@ -365,13 +425,20 @@ pub fn culture_tab(
                     }
                 }
             }
+            div class="card" {
+                div class="filter-row" {
+                    label for="culture-search" style="font-size:12px;color:var(--muted)" { "Search Glossary & Traditions:" }
+                    input id="culture-search" type="search" placeholder="Filter glyphs, decoded GrammarExpr rules, or motor habits..."
+                          style="flex:1;min-width:220px;max-width:460px;padding:6px 10px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--fg)";
+                }
+            }
             div class="grid-2" {
                 div class="card" {
                     h3 { "Shared Lexicon & Mark Glossary (" (cult.glossary.len()) ")" }
-                    table {
+                    table data-culture-filter="true" {
                         thead { tr { th { "Glyph" } th { "ID" } th { "Bearers" } th { "Decoded GrammarExpr Rule" } } }
                         tbody {
-                            @for g in cult.glossary.iter().take(25) {
+                            @for g in cult.glossary.iter().take(40) {
                                 tr {
                                     td { (PreEscaped(&g.glyph_svg)) }
                                     td style="font-family:var(--font-mono)" { "◈" (g.symbol_hex) }
@@ -384,10 +451,10 @@ pub fn culture_tab(
                 }
                 div class="card" {
                     h3 { "Top Recurring TypedOption Traditions (" (cult.top_habits.len()) ")" }
-                    table {
+                    table data-culture-filter="true" {
                         thead { tr { th { "Motor Sequence" } th { "Bearers" } th { "Uses" } th { "Avg Reward" } } }
                         tbody {
-                            @for h in cult.top_habits.iter().take(25) {
+                            @for h in cult.top_habits.iter().take(30) {
                                 tr {
                                     td style="font-family:var(--font-mono)" { (h.sequence) }
                                     td { (h.bearers) }
@@ -440,6 +507,9 @@ pub fn lab_tab(
                 div class="card" {
                     div class="filter-row" {
                         h3 style="margin:0" { "Synced Side-by-Side Maps (Pan & Zoom Locked · Year " (year) ")" }
+                        @if !cmp.aligned_years.contains(&year) {
+                            span class="pill warn" { "Note: Y" (format!("{year:03}")) " is not present in Compare archive" }
+                        }
                         select id="lab-layer-select" {
                             option value="terrain" { "Terrain" }
                             option value="flora" { "Flora" }
@@ -452,6 +522,27 @@ pub fn lab_tab(
                     div class="lab-maps" {
                         div class="canvas-wrap" { canvas id="lab-map-primary" {} }
                         div class="canvas-wrap" { canvas id="lab-map-compare" {} }
+                    }
+                }
+                @let pop_p: Vec<(u32, f32)> = cmp.series.iter().map(|pt| (pt.year, pt.primary_pop as f32)).collect();
+                @let pop_c: Vec<(u32, f32)> = cmp.series.iter().map(|pt| (pt.year, pt.compare_pop as f32)).collect();
+                @let pop_max = pop_p.iter().chain(pop_c.iter()).map(|p| p.1).fold(1.0_f32, f32::max);
+                @let asm_p: Vec<(u32, f32)> = cmp.series.iter().map(|pt| (pt.year, pt.primary_assemblies as f32)).collect();
+                @let asm_c: Vec<(u32, f32)> = cmp.series.iter().map(|pt| (pt.year, pt.compare_assemblies as f32)).collect();
+                @let asm_max = asm_p.iter().chain(asm_c.iter()).map(|p| p.1).fold(1.0_f32, f32::max);
+                @let opt_p: Vec<(u32, f32)> = cmp.series.iter().map(|pt| (pt.year, pt.primary_options as f32)).collect();
+                @let opt_c: Vec<(u32, f32)> = cmp.series.iter().map(|pt| (pt.year, pt.compare_options as f32)).collect();
+                @let opt_max = opt_p.iter().chain(opt_c.iter()).map(|p| p.1).fold(1.0_f32, f32::max);
+                @let dial_p: Vec<(u32, f32)> = cmp.series.iter().map(|pt| (pt.year, pt.primary_dialect_div)).collect();
+                @let dial_c: Vec<(u32, f32)> = cmp.series.iter().map(|pt| (pt.year, pt.compare_dialect_div)).collect();
+                @let dial_max = dial_p.iter().chain(dial_c.iter()).map(|p| p.1).fold(0.25_f32, f32::max);
+                div class="card" {
+                    h3 { "Overlaid Divergence Curves (Primary vs. Compare)" }
+                    div class="grid-2" {
+                        (PreEscaped(render_svg_dual_chart("Population", &pop_p, &pop_c, 0.0, pop_max)))
+                        (PreEscaped(render_svg_dual_chart("Live Assemblies", &asm_p, &asm_c, 0.0, asm_max)))
+                        (PreEscaped(render_svg_dual_chart("Active Options (Mind)", &opt_p, &opt_c, 0.0, opt_max)))
+                        (PreEscaped(render_svg_dual_chart("Mean Dialect Divergence", &dial_p, &dial_c, 0.0, dial_max)))
                     }
                 }
                 div class="card" {

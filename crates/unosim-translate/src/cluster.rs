@@ -278,7 +278,9 @@ pub fn cluster_year(
         }
     }
 
-    // 2. Dialect / Cultural Clusters: adaptive relative threshold + lexicon Jaccard boost
+    // 2. Dialect / Cultural Clusters: adaptive relative threshold + centroid/average-linkage
+    //    agglomerative clustering (scales cleanly to n > 512 without AgentId-window slicing and
+    //    resolves converged late-year sub-dialects without single-linkage chaining).
     {
         let n = agents.len();
         let mut sample_dists = Vec::new();
@@ -300,50 +302,112 @@ pub fn cluster_year(
         } else {
             sample_dists[sample_dists.len() / 2]
         };
-        let tau = (0.65 * median).clamp(0.04, 0.35);
+        let tau = (0.65 * median).clamp(0.005, 0.35);
+        let seed_r = (tau * 0.45).max(0.003);
 
-        // Deterministic union-find over pairs with effective distance <= tau
-        let mut parent: Vec<usize> = (0..n).collect();
-        fn find(p: &mut [usize], mut x: usize) -> usize {
-            while p[x] != x {
-                p[x] = p[p[x]];
-                x = p[x];
-            }
-            x
+        struct ProtoCluster {
+            sum_vec: [f32; 8],
+            members: Vec<u64>,
+            syms: BTreeSet<u64>,
         }
-        // For very large populations (> 512), compare against canonical subset or k-local window
-        let max_j_scan = if n <= 512 { n } else { 128 };
-        for i in 0..n {
-            let end = if n <= 512 { n } else { (i + max_j_scan).min(n) };
-            for j in (i + 1)..end {
-                let d_dial = dialect_dist(&agents[i].dialect_vec, &agents[j].dialect_vec);
-                if d_dial > tau * 1.6 {
-                    continue;
+        impl ProtoCluster {
+            fn centroid(&self) -> [f32; 8] {
+                let inv = 1.0 / (self.members.len().max(1) as f32);
+                let mut c = [0.0_f32; 8];
+                for k in 0..8 {
+                    c[k] = self.sum_vec[k] * inv;
                 }
-                let jacc = lexicon_jaccard(
-                    lexicon_sets.get(&agents[i].id),
-                    lexicon_sets.get(&agents[j].id),
-                );
-                let d_eff = d_dial * (1.0 - 0.35 * jacc);
-                if d_eff <= tau {
-                    let ri = find(&mut parent, i);
-                    let rj = find(&mut parent, j);
-                    if ri != rj {
-                        let lo = ri.min(rj);
-                        let hi = ri.max(rj);
-                        parent[hi] = lo;
+                c
+            }
+            fn add_agent(&mut self, a: &AgentYearRecord, syms: Option<&BTreeSet<u64>>) {
+                for k in 0..8 {
+                    self.sum_vec[k] += a.dialect_vec[k];
+                }
+                self.members.push(a.id);
+                if let Some(s) = syms {
+                    for &sym in s.iter().take(16) {
+                        self.syms.insert(sym);
                     }
                 }
             }
         }
-        let mut groups: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
-        for i in 0..n {
-            let r = find(&mut parent, i);
-            groups.entry(r).or_default().push(agents[i].id);
+
+        // Phase A: deterministic leader/centroid seeding across all agents in ascending AgentId order
+        let mut protos: Vec<ProtoCluster> = Vec::new();
+        for a in agents {
+            let a_syms = lexicon_sets.get(&a.id);
+            let mut best_idx: Option<usize> = None;
+            let mut best_d = f32::MAX;
+            for (pi, p) in protos.iter().enumerate() {
+                let c = p.centroid();
+                let d_dial = dialect_dist(&a.dialect_vec, &c);
+                let jacc = lexicon_jaccard(a_syms, Some(&p.syms));
+                let d_eff = d_dial * (1.0 - 0.35 * jacc);
+                if d_eff < best_d {
+                    best_d = d_eff;
+                    best_idx = Some(pi);
+                }
+            }
+            if let Some(pi) = best_idx {
+                if best_d <= seed_r || protos.len() >= 192 {
+                    protos[pi].add_agent(a, a_syms);
+                    continue;
+                }
+            }
+            let mut p = ProtoCluster {
+                sum_vec: [0.0; 8],
+                members: Vec::new(),
+                syms: BTreeSet::new(),
+            };
+            p.add_agent(a, a_syms);
+            protos.push(p);
         }
-        for (_, members) in groups {
-            if members.len() >= 2 {
-                out.push(finalize_cluster(CommunityLayer::Dialect, year, members, &by_id));
+
+        // Phase B: deterministic centroid/average-linkage agglomerative merging until min_dist > tau
+        loop {
+            let m = protos.len();
+            if m <= 1 {
+                break;
+            }
+            let centroids: Vec<[f32; 8]> = protos.iter().map(|p| p.centroid()).collect();
+            let mut best_pair: Option<(usize, usize)> = None;
+            let mut best_d = tau;
+            for i in 0..m {
+                for j in (i + 1)..m {
+                    let d_dial = dialect_dist(&centroids[i], &centroids[j]);
+                    if d_dial > tau * 1.6 {
+                        continue;
+                    }
+                    let jacc = lexicon_jaccard(Some(&protos[i].syms), Some(&protos[j].syms));
+                    let d_eff = d_dial * (1.0 - 0.35 * jacc);
+                    if d_eff <= best_d {
+                        if d_eff < best_d || best_pair.is_none() {
+                            best_d = d_eff;
+                            best_pair = Some((i, j));
+                        }
+                    }
+                }
+            }
+            let Some((i, j)) = best_pair else {
+                break;
+            };
+            let removed = protos.remove(j);
+            let target = &mut protos[i];
+            for k in 0..8 {
+                target.sum_vec[k] += removed.sum_vec[k];
+            }
+            target.members.extend(removed.members);
+            for sym in removed.syms {
+                if target.syms.len() < 48 {
+                    target.syms.insert(sym);
+                }
+            }
+        }
+
+        for mut p in protos {
+            if p.members.len() >= 2 {
+                p.members.sort_unstable();
+                out.push(finalize_cluster(CommunityLayer::Dialect, year, p.members, &by_id));
             }
         }
     }
@@ -599,5 +663,43 @@ mod tests {
         assert_eq!(trans_a.len(), 1);
         assert!(matches!(trans_a[0], ClusterTransition::Split { .. }));
         assert_eq!(trans_a.len(), trans_b.len());
+    }
+
+    #[test]
+    fn converged_dialect_subgroups_and_large_n_do_not_collapse_or_fragment_by_id() {
+        // 600 agents (> 512) interleaved across 3 tight converged sub-dialects separated by 0.03
+        // (well below old tau floor 0.04) plus a few intermediate bridge agents.
+        let centers = [
+            [0.10_f32, 0.10, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [0.13_f32, 0.10, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [0.10_f32, 0.13, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ];
+        let mut agents = Vec::with_capacity(600);
+        for i in 0..594_usize {
+            let g = i % 3;
+            let mut dv = centers[g];
+            let jitter = ((i / 3) % 5) as f32 * 0.0005;
+            dv[2] = jitter;
+            agents.push(make_test_agent((i + 1) as u64, 50, 50, dv));
+        }
+        // Add 6 sparse bridge agents between group 0 and group 1 (single-linkage would chain them)
+        for k in 0..6_usize {
+            let t = (k as f32 + 1.0) / 7.0;
+            let dv = [0.10 + 0.03 * t, 0.10, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+            agents.push(make_test_agent((595 + k) as u64, 50, 50, dv));
+        }
+        let clusters = cluster_year(10, &agents, &[], &BTreeMap::new());
+        let dialect: Vec<_> = clusters
+            .iter()
+            .filter(|c| c.layer == CommunityLayer::Dialect)
+            .collect();
+        // Expect 3 major sub-dialect clusters (not collapsed into 1 blob, not shattered by AgentId order)
+        let major: Vec<_> = dialect.iter().filter(|c| c.members.len() >= 150).collect();
+        assert_eq!(
+            major.len(),
+            3,
+            "expected 3 coherent converged sub-dialects across 600 interleaved agents, got {:?}",
+            dialect.iter().map(|c| c.members.len()).collect::<Vec<_>>()
+        );
     }
 }

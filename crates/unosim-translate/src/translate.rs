@@ -82,31 +82,32 @@ pub fn biome_name(id: u8) -> &'static str {
 }
 
 pub fn stratum_name(id: u8) -> &'static str {
+    use unosim_worldgen::StratumMineral as SM;
     match id {
-        0 => "Alluvial Soil",
-        1 => "Clay Silt",
-        2 => "Silica Sand",
-        3 => "Limestone",
-        4 => "Granite",
-        5 => "Basalt",
-        6 => "Shale",
-        7 => "Flint / Chert",
-        8 => "Iron Oxide (Hematite)",
-        9 => "Copper Carbonate (Malachite)",
-        10 => "Tin Oxide (Cassiterite)",
-        11 => "Coal / Organic Carbon",
-        12 => "Salt Evaporite (Halite)",
-        13 => "Lead-Silver Sulfide",
-        14 => "Native Gold Vein",
-        15 => "Bauxite (Al-Oxide)",
-        16 => "Bitumen / Hydrocarbon",
-        17 => "Sulfur Sulfide",
-        18 => "Magnetite (Fe3O4)",
-        19 => "Zinc Sphalerite",
-        20 => "Quartz Silica",
-        21 => "Nitrate Evaporite",
-        22 => "Lithium Brine",
-        23 => "Cobalt-Nickel Vein",
+        x if x == SM::SoilAlluvium as u8 => "Soil / Alluvium",
+        x if x == SM::Clay as u8 => "Clay",
+        x if x == SM::Flint as u8 => "Flint / Chert",
+        x if x == SM::Limestone as u8 => "Limestone",
+        x if x == SM::Salt as u8 => "Rock Salt (Halite)",
+        x if x == SM::Coal as u8 => "Coal / Organic Carbon",
+        x if x == SM::BogIron as u8 => "Bog Iron",
+        x if x == SM::Malachite as u8 => "Malachite (Copper Ore)",
+        x if x == SM::Cassiterite as u8 => "Cassiterite (Tin Ore)",
+        x if x == SM::LeadSilver as u8 => "Lead-Silver Ore (Galena)",
+        x if x == SM::PlacerCopperGold as u8 => "Placer Copper-Gold",
+        x if x == SM::Bedrock as u8 => "Bedrock",
+        x if x == SM::Bauxite as u8 => "Bauxite (Aluminum Ore)",
+        x if x == SM::BitumenOil as u8 => "Bitumen / Oil Shale",
+        x if x == SM::SulfurSulfide as u8 => "Sulfur Sulfide",
+        x if x == SM::Magnetite as u8 => "Magnetite (Iron Ore)",
+        x if x == SM::ZincSphalerite as u8 => "Zinc Sphalerite",
+        x if x == SM::QuartzSilica as u8 => "Quartz / Silica",
+        x if x == SM::NitrateEvaporite as u8 => "Nitrate Evaporite",
+        x if x == SM::DolomiteMg as u8 => "Dolomite (Magnesium)",
+        x if x == SM::PhosphoriteP as u8 => "Phosphorite (Phosphorus)",
+        x if x == SM::IlmeniteTi as u8 => "Ilmenite (Titanium Ore)",
+        x if x == SM::CobaltiteCo as u8 => "Cobaltite (Cobalt Ore)",
+        x if x == SM::SpodumeneLi as u8 => "Spodumene (Lithium Ore)",
         _ => "Bedrock",
     }
 }
@@ -924,5 +925,23 @@ mod tests {
         assert!(!unlocalized.localized);
         assert_eq!(unlocalized.location, None);
         assert!(unlocalized.text.narrative.to_lowercase().contains("world-wide"));
+    }
+
+    #[test]
+    fn stratum_names_match_worldgen_stratum_mineral_discriminants() {
+        use unosim_worldgen::StratumMineral as SM;
+        assert!(stratum_name(SM::SoilAlluvium as u8).to_lowercase().contains("soil"));
+        assert!(stratum_name(SM::Clay as u8).to_lowercase().contains("clay"));
+        assert!(stratum_name(SM::Flint as u8).to_lowercase().contains("flint"));
+        assert!(stratum_name(SM::Limestone as u8).to_lowercase().contains("limestone"));
+        assert!(stratum_name(SM::Salt as u8).to_lowercase().contains("salt"));
+        assert!(stratum_name(SM::Coal as u8).to_lowercase().contains("coal"));
+        assert!(stratum_name(SM::BogIron as u8).to_lowercase().contains("iron"));
+        assert!(stratum_name(SM::Malachite as u8).to_lowercase().contains("malachite"));
+        assert!(stratum_name(SM::Cassiterite as u8).to_lowercase().contains("cassiterite"));
+        assert!(stratum_name(SM::Bedrock as u8).to_lowercase().contains("bedrock"));
+        assert!(stratum_name(SM::SulfurSulfide as u8).to_lowercase().contains("sulfur"));
+        assert!(stratum_name(SM::CobaltiteCo as u8).to_lowercase().contains("cobalt"));
+        assert!(stratum_name(SM::SpodumeneLi as u8).to_lowercase().contains("lithium"));
     }
 }

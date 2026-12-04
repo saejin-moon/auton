@@ -314,7 +314,9 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
 
     // Aggregate shared Lexicon symbols and recurring TypedOption motor sequences
     let mut sym_bearers: BTreeMap<u64, (usize, String, BTreeSet<String>)> = BTreeMap::new();
-    let mut habit_map: BTreeMap<String, (usize, usize, u32, f32, BTreeSet<String>)> = BTreeMap::new();
+    // (step_len, bearers, slot_count, total_uses, sum_reward, communities)
+    let mut habit_map: BTreeMap<String, (usize, usize, usize, u32, f32, BTreeSet<String>)> =
+        BTreeMap::new();
 
     for ch in &year_state.dynamic.chunks {
         for (i, h) in ch.hot.iter().enumerate() {
@@ -351,15 +353,16 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
                     .map(|s| motor_name(s.prim))
                     .collect::<Vec<_>>()
                     .join(" → ");
-                let entry = habit_map.entry(seq).or_insert((len, 0, 0, 0.0, BTreeSet::new()));
+                let entry = habit_map.entry(seq).or_insert((len, 0, 0, 0, 0.0, BTreeSet::new()));
                 if seen_hab_agent.insert(o.steps[..len].iter().map(|s| s.prim as u8).collect::<Vec<_>>()) {
                     entry.1 += 1;
                 }
-                entry.2 = entry.2.saturating_add(o.uses as u32);
-                entry.3 += o.mean_reward;
+                entry.2 += 1;
+                entry.3 = entry.3.saturating_add(o.uses as u32);
+                entry.4 += o.mean_reward;
                 if let Some(cs) = comms {
                     for c in cs {
-                        entry.4.insert(c.clone());
+                        entry.5.insert(c.clone());
                     }
                 }
             }
@@ -373,11 +376,11 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
     sym_vec.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     sym_vec.truncate(40);
 
-    let mut hab_vec: Vec<(String, usize, usize, u32, f32, BTreeSet<String>)> = habit_map
+    let mut hab_vec: Vec<(String, usize, usize, usize, u32, f32, BTreeSet<String>)> = habit_map
         .into_iter()
-        .map(|(seq, (len, bearers, uses, rsum, cs))| (seq, len, bearers, uses, rsum, cs))
+        .map(|(seq, (len, bearers, slots, uses, rsum, cs))| (seq, len, bearers, slots, uses, rsum, cs))
         .collect();
-    hab_vec.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.3.cmp(&a.3)).then_with(|| a.0.cmp(&b.0)));
+    hab_vec.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.4.cmp(&a.4)).then_with(|| a.0.cmp(&b.0)));
     hab_vec.truncate(30);
 
     let mut nodes = Vec::new();
@@ -428,8 +431,8 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
     }
 
     let mut top_habits = Vec::new();
-    for (idx_h, (seq, step_len, bearers, total_uses, rsum, cs)) in hab_vec.into_iter().enumerate() {
-        let mean_reward = if bearers > 0 { rsum / bearers as f32 } else { 0.0 };
+    for (idx_h, (seq, step_len, bearers, slot_count, total_uses, rsum, cs)) in hab_vec.into_iter().enumerate() {
+        let mean_reward = if slot_count > 0 { rsum / slot_count as f32 } else { 0.0 };
         let nid = format!("h:{idx_h}");
         nodes.push(GraphNode {
             id: nid.clone(),

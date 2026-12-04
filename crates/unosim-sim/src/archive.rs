@@ -74,6 +74,11 @@ impl WorldArchive {
                 let _ = std::fs::create_dir_all(parent);
             }
         }
+        // Clear any pre-existing archive and SQLite WAL/SHM sidecars cleanly so overwriting
+        // an existing `--archive` path never leaves stale years or colliding provenance edge IDs.
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", path.display()));
         let conn = Connection::open(path)?;
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
@@ -298,6 +303,32 @@ impl WorldArchive {
             params![year as i64, keyframe_blob],
         )?;
         if !edges.is_empty() {
+            let mut stmt = tx.prepare_cached(
+                "INSERT OR IGNORE INTO provenance_edges (edge_id, tick, actor_id, verb, target_id, cause_edge_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for (id, e) in edges {
+                stmt.execute(params![
+                    *id as i64,
+                    e.tick as i64,
+                    e.actor_id as i64,
+                    e.verb as i64,
+                    e.target_id as i64,
+                    e.cause_edge_id as i64,
+                ])?;
+            }
+        }
+        tx.commit()
+    }
+
+    /// Persist a batch of provenance edges mid-year so booming years with >8,192 events
+    /// never evict birth or assembly edges from the bounded in-RAM ring.
+    pub fn write_provenance_batch(&mut self, edges: &[(u64, ProvenanceEdge)]) -> rusqlite::Result<()> {
+        if edges.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        {
             let mut stmt = tx.prepare_cached(
                 "INSERT OR IGNORE INTO provenance_edges (edge_id, tick, actor_id, verb, target_id, cause_edge_id)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -548,6 +579,85 @@ mod tests {
         assert_eq!(arch.read_summaries().expect("summaries").len(), 2);
         assert!(arch.read_peaks().expect("peaks").contains_key(&1));
         assert!(!arch.read_keyframe_blob(1).expect("blob").is_empty());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn world_archive_create_overwrites_existing_without_stale_years_or_edges() {
+        let path = std::env::temp_dir().join(format!("unosim_arch_overwrite_{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+
+        let cfg1 = ProfileConfig::research_default(42, 64);
+        let (sim1, _) = WorldSim::new(cfg1, 20);
+        let meta1 = ArchiveMeta::from_sim(&sim1, 20);
+        let ys1 = sim1.collect_yearly_summary(0);
+        let kf1 = encode_keyframe_zst(&sim1.to_dynamic_keyframe(), 1).expect("kf1");
+        {
+            let mut a1 = WorldArchive::create(&path, &meta1).expect("create1");
+            let birth_verb = unosim_mind::MotorPrim::Mate as u8;
+            a1.write_year_with_edges(
+                0,
+                &ys1,
+                &YearlyPeakTelemetry::default(),
+                &kf1,
+                &[(1, ProvenanceEdge { tick: 10, actor_id: 100, verb: birth_verb, target_id: 200, cause_edge_id: 0 })],
+            )
+            .expect("w0");
+            a1.write_year(1, &ys1, &YearlyPeakTelemetry::default(), &kf1).expect("w1");
+            a1.write_year(2, &ys1, &YearlyPeakTelemetry::default(), &kf1).expect("w2");
+        }
+
+        // Overwrite the exact same file path with a shorter seed-99 archive and a different birth edge at id=1
+        let cfg2 = ProfileConfig::research_default(99, 64);
+        let (sim2, _) = WorldSim::new(cfg2, 15);
+        let meta2 = ArchiveMeta::from_sim(&sim2, 15);
+        let ys2 = sim2.collect_yearly_summary(0);
+        let kf2 = encode_keyframe_zst(&sim2.to_dynamic_keyframe(), 1).expect("kf2");
+        {
+            let mut a2 = WorldArchive::create(&path, &meta2).expect("create2");
+            let birth_verb = unosim_mind::MotorPrim::Mate as u8;
+            a2.write_year_with_edges(
+                0,
+                &ys2,
+                &YearlyPeakTelemetry::default(),
+                &kf2,
+                &[(1, ProvenanceEdge { tick: 5, actor_id: 777, verb: birth_verb, target_id: 888, cause_edge_id: 0 })],
+            )
+            .expect("w0-new");
+        }
+
+        let ro = WorldArchive::open_readonly(&path).expect("ro");
+        assert_eq!(ro.read_meta().expect("m").world_seed, 99);
+        assert_eq!(ro.read_years().expect("years"), vec![0], "stale years from overwritten archive must be gone");
+        let births = ro.read_birth_edges().expect("births");
+        assert_eq!(births.get(&888), Some(&(777, None)), "new birth edge at edge_id=1 must not collide with stale row");
+        assert!(!births.contains_key(&200), "stale birth edge from previous run must be gone");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn write_provenance_batch_preserves_more_than_8192_edges_without_ring_loss() {
+        let path = std::env::temp_dir().join(format!("unosim_arch_provbatch_{}.sqlite", std::process::id()));
+        let cfg = ProfileConfig::research_default(11, 64);
+        let (sim, _) = WorldSim::new(cfg, 10);
+        let meta = ArchiveMeta::from_sim(&sim, 10);
+        let mut arch = WorldArchive::create(&path, &meta).expect("create");
+        let mut ring = crate::provenance::ProvenanceRing::new(8192, None);
+        let birth_verb = unosim_mind::MotorPrim::Mate as u8;
+        for i in 0..10_000_u64 {
+            ring.record(unosim_core::Tick(i), 1000 + i, birth_verb, 20_000 + i, 0);
+            if ring.ram_len() >= 4096 {
+                arch.write_provenance_batch(&ring.drain_all()).expect("batch");
+            }
+        }
+        arch.write_provenance_batch(&ring.drain_all()).expect("final batch");
+        drop(arch);
+
+        let ro = WorldArchive::open_readonly(&path).expect("ro");
+        let births = ro.read_birth_edges().expect("births");
+        assert_eq!(births.len(), 10_000, "all 10,000 birth edges must be preserved");
+        assert_eq!(births.get(&20_000), Some(&(1000, None)));
+        assert_eq!(births.get(&29_999), Some(&(10_999, None)));
         let _ = std::fs::remove_file(&path);
     }
 }

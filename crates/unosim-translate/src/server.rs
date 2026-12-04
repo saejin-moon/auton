@@ -25,6 +25,7 @@ struct PageQuery {
     year: Option<u32>,
     mode: Option<String>,
     category: Option<String>,
+    entity: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +55,14 @@ fn resolve_year(index: &RunIndex, requested: Option<u32>) -> u32 {
     match requested {
         Some(y) if index.years.contains(&y) => y,
         _ => index.latest_year(),
+    }
+}
+
+fn resolve_optional_year(index: &RunIndex, requested: Option<u32>) -> Result<u32, StatusCode> {
+    match requested {
+        None => Ok(index.latest_year()),
+        Some(y) if index.years.contains(&y) => Ok(y),
+        Some(_) => Err(StatusCode::NOT_FOUND),
     }
 }
 
@@ -90,6 +99,7 @@ async fn chronicle_page(State(store): State<Arc<WorldStore>>, Query(q): Query<Pa
         store.compare().is_some(),
         &entries,
         q.category.as_deref(),
+        q.entity.as_deref(),
     )
     .into_response()
 }
@@ -118,9 +128,15 @@ async fn culture_page(State(store): State<Arc<WorldStore>>, Query(q): Query<Page
 
 async fn lab_page(State(store): State<Arc<WorldStore>>, Query(q): Query<PageQuery>) -> Response {
     let idx = store.primary();
-    let yr = resolve_year(idx, q.year);
-    let mode = TranslationMode::parse(q.mode.as_deref());
     let cmp = store.compare().map(|c| build_comparison(idx, c));
+    let yr = match q.year {
+        Some(y) => resolve_year(idx, Some(y)),
+        None => cmp
+            .as_ref()
+            .and_then(|c| c.aligned_years.last().copied())
+            .unwrap_or_else(|| idx.latest_year()),
+    };
+    let mode = TranslationMode::parse(q.mode.as_deref());
     views::lab_tab(idx, yr, mode, cmp.as_ref()).into_response()
 }
 
@@ -166,7 +182,9 @@ async fn partial_agent(
     let Some(idx) = store.index(slot) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let yr = resolve_year(idx, q.year);
+    let Ok(yr) = resolve_optional_year(idx, q.year) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let Ok(hyd) = store.get_year(slot, yr) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -206,7 +224,9 @@ async fn partial_community(
     let Some(idx) = store.index(slot) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let yr = resolve_year(idx, q.year);
+    let Ok(yr) = resolve_optional_year(idx, q.year) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let mode = TranslationMode::parse(q.mode.as_deref());
     let Some(cluster) = idx
         .communities
@@ -232,7 +252,9 @@ async fn partial_assembly(
     let Some(idx) = store.index(slot) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let yr = resolve_year(idx, q.year);
+    let Ok(yr) = resolve_optional_year(idx, q.year) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let Ok(hyd) = store.get_year(slot, yr) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -491,11 +513,31 @@ mod tests {
 
     #[tokio::test]
     async fn server_renders_all_5_maud_tabs_partials_rasters_and_rejects_oob_cleanly() {
-        let path = std::env::temp_dir().join(format!("unosim_srv_{}.sqlite", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let _ = run_sweep_to_archive(ProfileConfig::research_default(42, 64), 1, 30, false, &path, |_, _| {})
-            .expect("sweep");
-        let store = Arc::new(WorldStore::open(&path, None).expect("open"));
+        let path_a = std::env::temp_dir().join(format!("unosim_srv_a_{}.sqlite", std::process::id()));
+        let path_b = std::env::temp_dir().join(format!("unosim_srv_b_{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path_a);
+        let _ = std::fs::remove_file(&path_b);
+        let _ = run_sweep_to_archive(ProfileConfig::research_default(42, 64), 2, 30, false, &path_a, |_, _| {})
+            .expect("sweep a");
+        let mut cfg_b = ProfileConfig::research_default(42, 64);
+        cfg_b.ablations.ablate_imitation = true;
+        let _ = run_sweep_to_archive(cfg_b, 1, 30, false, &path_b, |_, _| {}).expect("sweep b");
+
+        let store = Arc::new(WorldStore::open(&path_a, Some(&path_b)).expect("open"));
+        let sample_agent = store.primary().year_agents.get(&0).and_then(|v| v.first()).map(|a| a.id);
+        let sample_comm = store
+            .primary()
+            .communities
+            .get(&0)
+            .and_then(|v| v.first())
+            .map(|c| c.id.clone());
+        let sample_asm = store
+            .primary()
+            .year_assemblies
+            .get(&1)
+            .and_then(|v| v.first())
+            .map(|a| a.id);
+
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let app = build_router(store);
@@ -512,16 +554,88 @@ mod tests {
                 "zero external CDNs on {route}"
             );
         }
+        // Lab tab defaults to latest aligned year (1, not 2) and includes SVG divergence curves
+        let (_, lab_body) = http_get(addr, "/lab").await;
+        assert!(lab_body.contains("data-year=\"1\""), "Lab must default to latest aligned year 1 on 2y vs 1y mismatch");
+        assert!(lab_body.contains("Overlaid Divergence Curves"), "Lab must render SVG divergence curves");
+        assert!(lab_body.contains("chart-svg"), "Lab must include SVG charts");
+
+        // Culture tab has search box
+        let (_, cult_body) = http_get(addr, "/culture").await;
+        assert!(cult_body.contains("id=\"culture-search\""));
+
+        // API endpoints (primary + compare)
+        assert_eq!(http_get(addr, "/api/meta").await.0, 200);
+        assert_eq!(http_get(addr, "/api/year/1/overlay").await.0, 200);
+        assert_eq!(http_get(addr, "/api/year/1/overlay?run=compare").await.0, 200);
+        assert_eq!(http_get(addr, "/api/year/2/raster/terrain?run=compare").await.0, 404);
+        assert_eq!(http_get(addr, "/api/network/1").await.0, 200);
+        assert_eq!(http_get(addr, "/api/culture/1").await.0, 200);
+
         let (st_r, bytes_r) = http_get_bytes(addr, "/api/year/1/raster/terrain").await;
         assert_eq!(st_r, 200);
         assert_eq!(bytes_r.len(), 64 * 64 * 4);
+
+        // Entity partials: valid + unknown year 404 + unknown ID 404
         assert_eq!(http_get(addr, "/partial/tile?year=1&x=10&y=10").await.0, 200);
         assert!(matches!(
             http_get(addr, "/partial/tile?year=1&x=9999&y=9999").await.0,
             400 | 404
         ));
+        if let Some(aid) = sample_agent {
+            assert_eq!(http_get(addr, &format!("/partial/agent/{aid}?year=0")).await.0, 200);
+            assert_eq!(http_get(addr, &format!("/partial/agent/{aid}?year=9999")).await.0, 404);
+        }
+        if let Some(cid) = sample_comm {
+            assert_eq!(http_get(addr, &format!("/partial/community/{cid}?year=0")).await.0, 200);
+            assert_eq!(http_get(addr, &format!("/partial/community/{cid}?year=9999")).await.0, 404);
+        }
+        if let Some(asmid) = sample_asm {
+            assert_eq!(http_get(addr, &format!("/partial/assembly/{asmid}?year=1")).await.0, 200);
+            assert_eq!(http_get(addr, &format!("/partial/assembly/{asmid}?year=9999")).await.0, 404);
+        }
+        assert_eq!(http_get(addr, "/partial/agent/999999999?year=0").await.0, 404);
+        assert_eq!(http_get(addr, "/partial/assembly/999999999?year=1").await.0, 404);
+        assert_eq!(http_get(addr, "/partial/community/NO_SUCH?year=0").await.0, 404);
         assert_eq!(http_get(addr, "/api/year/999/raster/terrain").await.0, 404);
         assert_eq!(http_get(addr, "/api/year/1/raster/nonexistent").await.0, 400);
+
+        handle.abort();
+        let _ = std::fs::remove_file(&path_a);
+        let _ = std::fs::remove_file(&path_b);
+    }
+
+    #[tokio::test]
+    async fn server_handles_extinct_zero_population_archive_cleanly() {
+        let path = std::env::temp_dir().join(format!("unosim_srv_extinct_{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        // 0 initial agents guarantees population == 0 across Y0 and Y1
+        let _ = run_sweep_to_archive(ProfileConfig::research_default(42, 64), 1, 0, false, &path, |_, _| {})
+            .expect("extinct sweep");
+        let store = Arc::new(WorldStore::open(&path, None).expect("open extinct"));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = build_router(store);
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        for route in [
+            "/",
+            "/chronicle",
+            "/network",
+            "/culture",
+            "/lab",
+            "/api/meta",
+            "/api/year/1/overlay",
+            "/api/year/1/raster/terrain",
+            "/api/network/1",
+            "/api/culture/1",
+            "/partial/tile?year=1&x=10&y=10",
+        ] {
+            let (status, _) = http_get(addr, route).await;
+            assert_eq!(status, 200, "extinct route {route}");
+        }
 
         handle.abort();
         let _ = std::fs::remove_file(&path);

@@ -925,10 +925,12 @@ name = "unosim-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "tokio",
  "unosim-ca",
  "unosim-core",
  "unosim-mind",
  "unosim-sim",
+ "unosim-translate",
  "unosim-worldgen",
 ]
 
