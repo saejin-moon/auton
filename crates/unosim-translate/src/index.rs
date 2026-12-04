@@ -1,5 +1,6 @@
 //! Cross-year timeline index structures for `unosim-translate` (`BTreeMap`-only for determinism).
 
+use crate::cluster::{ClusterTransition, CommunityCluster, cluster_year, track_communities_across_years};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -63,9 +64,41 @@ pub struct RunIndex {
     pub agent_paths: BTreeMap<u64, Vec<(u32, u16, u16)>>,
     pub year_tom_edges: BTreeMap<u32, Vec<(u64, u64, f32)>>,
     pub year_lexicon_sets: BTreeMap<u32, BTreeMap<u64, BTreeSet<u64>>>,
+    pub communities: BTreeMap<u32, Vec<CommunityCluster>>,
+    pub community_paths: BTreeMap<String, Vec<(u32, f32, f32, usize)>>,
+    pub community_transitions: Vec<ClusterTransition>,
 }
 
 impl RunIndex {
+    pub fn compute_communities(&mut self) {
+        let mut by_year: BTreeMap<u32, Vec<CommunityCluster>> = BTreeMap::new();
+        let empty_edges: Vec<(u64, u64, f32)> = Vec::new();
+        let empty_lex: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
+        for &yr in &self.years {
+            let agents = self.year_agents.get(&yr).map(|v| v.as_slice()).unwrap_or(&[]);
+            let edges = self.year_tom_edges.get(&yr).unwrap_or(&empty_edges);
+            let lex = self.year_lexicon_sets.get(&yr).unwrap_or(&empty_lex);
+            by_year.insert(yr, cluster_year(yr, agents, edges, lex));
+        }
+        let (paths, transitions) = track_communities_across_years(&mut by_year, &self.year_agents);
+        // Back-populate assigned community IDs onto each `AgentYearRecord`
+        for (&yr, clusters) in &by_year {
+            if let Some(agents) = self.year_agents.get_mut(&yr) {
+                let mut membership: BTreeMap<u64, Vec<String>> = BTreeMap::new();
+                for c in clusters {
+                    for &mid in &c.members {
+                        membership.entry(mid).or_default().push(c.id.clone());
+                    }
+                }
+                for a in agents.iter_mut() {
+                    a.community_ids = membership.remove(&a.id).unwrap_or_default();
+                }
+            }
+        }
+        self.communities = by_year;
+        self.community_paths = paths;
+        self.community_transitions = transitions;
+    }
     pub fn latest_year(&self) -> u32 {
         self.years.last().copied().unwrap_or(0)
     }

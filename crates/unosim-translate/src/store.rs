@@ -111,23 +111,29 @@ impl RunHandle {
             || summaries.values().all(|s| s.total_births == 0);
         let has_localized_peaks = !peaks.is_empty();
 
+        let mut index = RunIndex {
+            meta,
+            years,
+            has_exact_lineage,
+            has_localized_peaks,
+            base_grid,
+            summaries,
+            peaks,
+            birth_parents,
+            year_agents,
+            year_assemblies,
+            agent_paths,
+            year_tom_edges,
+            year_lexicon_sets,
+            communities: BTreeMap::new(),
+            community_paths: BTreeMap::new(),
+            community_transitions: Vec::new(),
+        };
+        index.compute_communities();
+
         Ok(Self {
             source: WorldSource::SqliteArchive(path.to_path_buf()),
-            index: RunIndex {
-                meta,
-                years,
-                has_exact_lineage,
-                has_localized_peaks,
-                base_grid,
-                summaries,
-                peaks,
-                birth_parents,
-                year_agents,
-                year_assemblies,
-                agent_paths,
-                year_tom_edges,
-                year_lexicon_sets,
-            },
+            index,
             lru_cap: lru_cap.max(1),
             lru: Mutex::new(VecDeque::new()),
         })
@@ -182,23 +188,29 @@ impl RunHandle {
             year_lexicon_sets.insert(yr, lex_sets);
         }
 
+        let mut index = RunIndex {
+            meta: meta_opt.unwrap(),
+            years,
+            has_exact_lineage: false,
+            has_localized_peaks: false,
+            base_grid: base_grid_opt.unwrap(),
+            summaries,
+            peaks,
+            birth_parents,
+            year_agents,
+            year_assemblies,
+            agent_paths,
+            year_tom_edges,
+            year_lexicon_sets,
+            communities: BTreeMap::new(),
+            community_paths: BTreeMap::new(),
+            community_transitions: Vec::new(),
+        };
+        index.compute_communities();
+
         Ok(Self {
             source: WorldSource::LegacyZstDir(files),
-            index: RunIndex {
-                meta: meta_opt.unwrap(),
-                years,
-                has_exact_lineage: false,
-                has_localized_peaks: false,
-                base_grid: base_grid_opt.unwrap(),
-                summaries,
-                peaks,
-                birth_parents,
-                year_agents,
-                year_assemblies,
-                agent_paths,
-                year_tom_edges,
-                year_lexicon_sets,
-            },
+            index,
             lru_cap: lru_cap.max(1),
             lru: Mutex::new(VecDeque::new()),
         })
