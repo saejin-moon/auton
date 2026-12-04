@@ -155,6 +155,122 @@ pub struct StepProfile {
     pub seq_color_calls: u64,
 }
 
+/// Strictly read-only localized intra-year peak telemetry (`#[serde(skip)]` on `WorldSim`
+/// so V5 `.zst` binary layout and `canonical_hash()` stay 100% unchanged).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct YearlyPeakTelemetry {
+    pub max_temp_c: f32,
+    pub max_temp_x: u16,
+    pub max_temp_y: u16,
+    pub peak_pathogen: f32,
+    pub peak_pathogen_x: u16,
+    pub peak_pathogen_y: u16,
+    pub max_current_a: f32,
+    pub max_current_x: u16,
+    pub max_current_y: u16,
+    pub max_current_asm_id: Option<u64>,
+    pub max_altitude_m: f32,
+    pub max_altitude_x: u16,
+    pub max_altitude_y: u16,
+    pub max_altitude_asm_id: Option<u64>,
+}
+
+/// Seed-stripped dynamic simulation keyframe stored inside `WorldArchive::snapshots`
+/// (omits static `grid.base` and `portals`, cutting `1024x1024` snapshots ~5x-10x).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DynamicWorldKeyframe {
+    pub config: ProfileConfig,
+    pub climate: ClimateConfig,
+    pub tick: Tick,
+    pub grid_width: u16,
+    pub grid_height: u16,
+    pub active_chunks: Vec<Option<ActiveChunk>>,
+    pub active_physics_bitmask: Vec<u64>,
+    pub chunks: Vec<ChunkPopulation>,
+    pub wheel: TimingWheel,
+    pub assemblies: SoaPool<AssemblyMarker, StructuralAssembly>,
+    pub active_em_pulses: Vec<EmWavePulse>,
+    pub agent_chunk: Vec<u32>,
+    pub agent_gen: Vec<u32>,
+    pub free_agent_slots: Vec<u32>,
+    pub next_item_idx: u32,
+    pub start_population: usize,
+    pub min_population: usize,
+    pub max_population: usize,
+    pub total_births: u64,
+    pub total_deaths: u64,
+    pub total_migrations: u64,
+    pub social_contacts: u64,
+    pub provisions: u64,
+    pub force_impulses: u64,
+    pub signal_exchanges: u64,
+    pub scent_emissions: u64,
+    pub marks_scratched: u64,
+    pub excavations: u64,
+    pub assemblies_created: u64,
+    pub em_pulses_emitted: u64,
+    pub max_temp_c: f32,
+    pub max_current_a: f32,
+    pub max_altitude_above_ground_m: f32,
+    pub peak_pathogen_load: f32,
+}
+
+impl DynamicWorldKeyframe {
+    /// Reattach deterministic seed-regenerated `base` strata and `portals` to reconstruct a bit-exact `WorldSim`.
+    pub fn hydrate_with_base(self, base: Vec<unosim_ca::BaseTileStrata>, portals: PortalGraph) -> WorldSim {
+        let mut grid = DirtySparseGrid::new(self.grid_width, self.grid_height);
+        grid.base = base;
+        grid.active_chunks = self.active_chunks;
+        grid.active_physics_bitmask = self.active_physics_bitmask;
+        let total_chunks = self.chunks.len();
+        let mut color_chunks: [Vec<usize>; 4] = Default::default();
+        for (idx, ch) in self.chunks.iter().enumerate() {
+            color_chunks[ch.coord.checkerboard_color() as usize].push(idx);
+        }
+        WorldSim {
+            config: self.config,
+            climate: self.climate,
+            tick: self.tick,
+            grid,
+            portals,
+            chunks: self.chunks,
+            wheel: self.wheel,
+            assemblies: self.assemblies,
+            active_em_pulses: self.active_em_pulses,
+            agent_chunk: self.agent_chunk,
+            agent_gen: self.agent_gen,
+            free_agent_slots: self.free_agent_slots,
+            next_item_idx: self.next_item_idx,
+            start_population: self.start_population,
+            min_population: self.min_population,
+            max_population: self.max_population,
+            total_births: self.total_births,
+            total_deaths: self.total_deaths,
+            total_migrations: self.total_migrations,
+            social_contacts: self.social_contacts,
+            provisions: self.provisions,
+            force_impulses: self.force_impulses,
+            signal_exchanges: self.signal_exchanges,
+            scent_emissions: self.scent_emissions,
+            marks_scratched: self.marks_scratched,
+            excavations: self.excavations,
+            assemblies_created: self.assemblies_created,
+            em_pulses_emitted: self.em_pulses_emitted,
+            max_temp_c: self.max_temp_c,
+            max_current_a: self.max_current_a,
+            max_altitude_above_ground_m: self.max_altitude_above_ground_m,
+            peak_pathogen_load: self.peak_pathogen_load,
+            yearly_peaks: YearlyPeakTelemetry::default(),
+            color_chunks,
+            chunk_due_lists: vec![Vec::new(); total_chunks],
+            due_chunks_by_color: Default::default(),
+            touched_chunks: Vec::new(),
+            chunk_pop_scratch: vec![0; total_chunks],
+            chunk_assemblies_scratch: vec![Vec::new(); total_chunks],
+        }
+    }
+}
+
 /// Read-only per-year observational summary (strictly zero simulation state impact).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct YearlySummary {
@@ -268,6 +384,8 @@ pub struct WorldSim {
     pub max_current_a: f32,
     pub max_altitude_above_ground_m: f32,
     pub peak_pathogen_load: f32,
+    #[serde(skip)]
+    pub yearly_peaks: YearlyPeakTelemetry,
     #[serde(skip)]
     color_chunks: [Vec<usize>; 4],
     #[serde(skip)]
@@ -512,6 +630,7 @@ impl WorldSim {
             max_current_a: 0.0,
             max_altitude_above_ground_m: 0.0,
             peak_pathogen_load: 0.0,
+            yearly_peaks: YearlyPeakTelemetry::default(),
             color_chunks,
             chunk_due_lists: vec![Vec::new(); total_chunks],
             due_chunks_by_color: Default::default(),
@@ -731,9 +850,21 @@ impl WorldSim {
             );
             if is_day {
                 for ch in self.grid.active_chunks.iter().flatten() {
-                    for tile in &ch.tiles {
+                    let base_x = (ch.coord.cx as usize) * CHUNK_DIM;
+                    let base_y = (ch.coord.cy as usize) * CHUNK_DIM;
+                    for (li, tile) in ch.tiles.iter().enumerate() {
                         if tile.pathogen_load > self.peak_pathogen_load {
                             self.peak_pathogen_load = tile.pathogen_load;
+                        }
+                        if tile.pathogen_load > self.yearly_peaks.peak_pathogen {
+                            self.yearly_peaks.peak_pathogen = tile.pathogen_load;
+                            self.yearly_peaks.peak_pathogen_x = (base_x + (li % CHUNK_DIM)) as u16;
+                            self.yearly_peaks.peak_pathogen_y = (base_y + (li / CHUNK_DIM)) as u16;
+                        }
+                        if tile.temperature_c > self.yearly_peaks.max_temp_c {
+                            self.yearly_peaks.max_temp_c = tile.temperature_c;
+                            self.yearly_peaks.max_temp_x = (base_x + (li % CHUNK_DIM)) as u16;
+                            self.yearly_peaks.max_temp_y = (base_y + (li / CHUNK_DIM)) as u16;
                         }
                     }
                 }
@@ -927,6 +1058,11 @@ impl WorldSim {
                 }
                 if o.max_temp_c > self.max_temp_c {
                     self.max_temp_c = o.max_temp_c;
+                }
+                if o.max_temp_c > self.yearly_peaks.max_temp_c {
+                    self.yearly_peaks.max_temp_c = o.max_temp_c;
+                    self.yearly_peaks.max_temp_x = o.max_temp_pos.0;
+                    self.yearly_peaks.max_temp_y = o.max_temp_pos.1;
                 }
                 all_reschedules.append(&mut o.reschedules);
                 all_migrations.append(&mut o.migrations);
@@ -1360,8 +1496,21 @@ impl WorldSim {
                         if alt > self.max_altitude_above_ground_m {
                             self.max_altitude_above_ground_m = alt;
                         }
-                        if rep.circuit_current_a.abs() > self.max_current_a {
-                            self.max_current_a = rep.circuit_current_a.abs();
+                        if alt > self.yearly_peaks.max_altitude_m {
+                            self.yearly_peaks.max_altitude_m = alt;
+                            self.yearly_peaks.max_altitude_x = tx as u16;
+                            self.yearly_peaks.max_altitude_y = ty as u16;
+                            self.yearly_peaks.max_altitude_asm_id = Some(assembly_id.as_u64());
+                        }
+                        let cur_abs = rep.circuit_current_a.abs();
+                        if cur_abs > self.max_current_a {
+                            self.max_current_a = cur_abs;
+                        }
+                        if cur_abs > self.yearly_peaks.max_current_a {
+                            self.yearly_peaks.max_current_a = cur_abs;
+                            self.yearly_peaks.max_current_x = tx as u16;
+                            self.yearly_peaks.max_current_y = ty as u16;
+                            self.yearly_peaks.max_current_asm_id = Some(assembly_id.as_u64());
                         }
                         if let Some(pulse) = rep.em_pulse {
                             self.active_em_pulses.push(pulse);
@@ -1436,6 +1585,11 @@ impl WorldSim {
                             if ch.tiles[li].temperature_c > self.max_temp_c {
                                 self.max_temp_c = ch.tiles[li].temperature_c;
                             }
+                            if ch.tiles[li].temperature_c > self.yearly_peaks.max_temp_c {
+                                self.yearly_peaks.max_temp_c = ch.tiles[li].temperature_c;
+                                self.yearly_peaks.max_temp_x = tx as u16;
+                                self.yearly_peaks.max_temp_y = ty as u16;
+                            }
                         }
                         if asm.angular_vel_rad_s.abs() > 0.5 {
                             ch.tiles[li].air_flow = ch.tiles[li].air_flow.max((asm.angular_vel_rad_s.abs() * 0.15).min(1.0));
@@ -1445,8 +1599,21 @@ impl WorldSim {
                     if alt > self.max_altitude_above_ground_m {
                         self.max_altitude_above_ground_m = alt;
                     }
-                    if rep.circuit_current_a.abs() > self.max_current_a {
-                        self.max_current_a = rep.circuit_current_a.abs();
+                    if alt > self.yearly_peaks.max_altitude_m {
+                        self.yearly_peaks.max_altitude_m = alt;
+                        self.yearly_peaks.max_altitude_x = tx as u16;
+                        self.yearly_peaks.max_altitude_y = ty as u16;
+                        self.yearly_peaks.max_altitude_asm_id = Some(aid.as_u64());
+                    }
+                    let cur_abs = rep.circuit_current_a.abs();
+                    if cur_abs > self.max_current_a {
+                        self.max_current_a = cur_abs;
+                    }
+                    if cur_abs > self.yearly_peaks.max_current_a {
+                        self.yearly_peaks.max_current_a = cur_abs;
+                        self.yearly_peaks.max_current_x = tx as u16;
+                        self.yearly_peaks.max_current_y = ty as u16;
+                        self.yearly_peaks.max_current_asm_id = Some(aid.as_u64());
                     }
                     if let Some(pulse) = rep.em_pulse {
                         self.active_em_pulses.push(pulse);
@@ -1781,6 +1948,46 @@ impl WorldSim {
             mean_fear: if tom_n > 0 { fear_sum / tom_n as f32 } else { 0.0 },
         }
     }
+
+    /// Extract a seed-stripped `DynamicWorldKeyframe` (omits static `grid.base` and `portals`).
+    pub fn to_dynamic_keyframe(&self) -> DynamicWorldKeyframe {
+        DynamicWorldKeyframe {
+            config: self.config.clone(),
+            climate: self.climate,
+            tick: self.tick,
+            grid_width: self.grid.width,
+            grid_height: self.grid.height,
+            active_chunks: self.grid.active_chunks.clone(),
+            active_physics_bitmask: self.grid.active_physics_bitmask.clone(),
+            chunks: self.chunks.clone(),
+            wheel: self.wheel.clone(),
+            assemblies: self.assemblies.clone(),
+            active_em_pulses: self.active_em_pulses.clone(),
+            agent_chunk: self.agent_chunk.clone(),
+            agent_gen: self.agent_gen.clone(),
+            free_agent_slots: self.free_agent_slots.clone(),
+            next_item_idx: self.next_item_idx,
+            start_population: self.start_population,
+            min_population: self.min_population,
+            max_population: self.max_population,
+            total_births: self.total_births,
+            total_deaths: self.total_deaths,
+            total_migrations: self.total_migrations,
+            social_contacts: self.social_contacts,
+            provisions: self.provisions,
+            force_impulses: self.force_impulses,
+            signal_exchanges: self.signal_exchanges,
+            scent_emissions: self.scent_emissions,
+            marks_scratched: self.marks_scratched,
+            excavations: self.excavations,
+            assemblies_created: self.assemblies_created,
+            em_pulses_emitted: self.em_pulses_emitted,
+            max_temp_c: self.max_temp_c,
+            max_current_a: self.max_current_a,
+            max_altitude_above_ground_m: self.max_altitude_above_ground_m,
+            peak_pathogen_load: self.peak_pathogen_load,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1795,6 +2002,7 @@ struct ChunkTickOutput {
     excavations: u64,
     items_minted: u32,
     max_temp_c: f32,
+    max_temp_pos: (u16, u16),
     reschedules: Vec<(u64, AgentId)>,
     migrating_dests: Vec<(AgentId, ChunkCoord)>,
     migrations: Vec<PendingMigration>,
@@ -3063,6 +3271,7 @@ fn process_chunk_v5(
                     }
                     if (*tk - 273.15) > out.max_temp_c {
                         out.max_temp_c = *tk - 273.15;
+                        out.max_temp_pos = (pop.hot[i].x, pop.hot[i].y);
                     }
                 } else {
                     out.excavations += 1;
@@ -3763,6 +3972,50 @@ where
         let _ = p.flush_spill();
     }
     sim.collect_metrics()
+}
+
+/// Run a headless V5 observation sweep for `years` simulated years, saving all metadata,
+/// yearly summaries, localized intra-year peaks, exact provenance edges, and compact seed-stripped
+/// dynamic Zstd keyframes into a single self-contained SQLite `WorldArchive`.
+pub fn run_sweep_to_archive<F>(
+    config: ProfileConfig,
+    years: u32,
+    initial_agents: usize,
+    parallel: bool,
+    archive_path: &std::path::Path,
+    mut on_year: F,
+) -> Result<WorldMetrics, String>
+where
+    F: FnMut(u32, &YearlySummary),
+{
+    let (mut sim, _summary) = WorldSim::new(config.clone(), initial_agents);
+    let meta = crate::archive::ArchiveMeta::from_sim(&sim, initial_agents);
+    let mut arch = crate::archive::WorldArchive::create(archive_path, &meta)
+        .map_err(|e| format!("create archive: {e}"))?;
+    let mut prov = ProvenanceRing::new(8192, None);
+
+    let y0 = sim.collect_yearly_summary(0);
+    let kf0 = crate::archive::encode_keyframe_zst(&sim.to_dynamic_keyframe(), 3)
+        .map_err(|e| format!("encode y0 keyframe: {e}"))?;
+    arch.write_year(0, &y0, &sim.yearly_peaks, &kf0)
+        .map_err(|e| format!("write y0: {e}"))?;
+    on_year(0, &y0);
+
+    let mut due_scratch = Vec::with_capacity(initial_agents);
+    for yr in 1..=years {
+        sim.yearly_peaks = YearlyPeakTelemetry::default();
+        for _ in 0..TICKS_PER_YEAR {
+            sim.step_tick(parallel, &mut due_scratch, Some(&mut prov));
+        }
+        let ys = sim.collect_yearly_summary(yr);
+        let kf = crate::archive::encode_keyframe_zst(&sim.to_dynamic_keyframe(), 3)
+            .map_err(|e| format!("encode y{yr} keyframe: {e}"))?;
+        let edges = prov.drain_all();
+        arch.write_year_with_edges(yr, &ys, &sim.yearly_peaks, &kf, &edges)
+            .map_err(|e| format!("write y{yr}: {e}"))?;
+        on_year(yr, &ys);
+    }
+    Ok(sim.collect_metrics())
 }
 
 /// Run a headless V5 observation sweep for `years` simulated years.

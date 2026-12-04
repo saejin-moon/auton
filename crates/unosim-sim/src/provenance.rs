@@ -140,6 +140,30 @@ impl ProvenanceRing {
         Ok(())
     }
 
+    /// Flush both `pending_spill` and the in-RAM `ring` into `ChronicleDb` so small runs
+    /// preserve 100% of birth & assembly provenance edges on disk.
+    pub fn flush_all(&mut self) -> rusqlite::Result<()> {
+        let mut all = self.drain_all();
+        if let Some(db) = self.db.as_mut() {
+            if !all.is_empty() {
+                db.insert_batch(&all)?;
+                all.clear();
+            }
+        }
+        Ok(())
+    }
+
+    /// Drain all buffered edges (both `pending_spill` and `ring`) in canonical order for direct
+    /// archival into `WorldArchive`.
+    pub fn drain_all(&mut self) -> Vec<(u64, ProvenanceEdge)> {
+        let mut out = Vec::with_capacity(self.pending_spill.len() + self.ring.len());
+        out.append(&mut self.pending_spill);
+        while let Some(item) = self.ring.pop_front() {
+            out.push(item);
+        }
+        out
+    }
+
     #[inline]
     pub fn ram_len(&self) -> usize {
         self.ring.len()
