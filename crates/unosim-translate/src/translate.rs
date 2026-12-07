@@ -1142,6 +1142,7 @@ mod tests {
             layer: crate::cluster::CommunityLayer::Social,
             members: vec![hot.id.as_u64()],
             centroid: (14.0, 12.0),
+            core_point: (14.0, 12.0),
             hull: vec![(10.0, 10.0), (18.0, 10.0), (14.0, 16.0)],
             mean_mass_kg: 45.0,
             mean_homeothermy: 0.5,

@@ -1,7 +1,9 @@
 //! Binary RGBA map raster encoder for all 10 geo & heatmap layers (`<= 512x512` mip pooling).
 
+use crate::cluster::{CommunityLayer, cluster_color};
 use crate::index::RunIndex;
 use crate::store::HydratedYear;
+use std::collections::BTreeMap;
 use unosim_ca::CHUNK_DIM;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -16,6 +18,7 @@ pub enum RasterLayer {
     Compaction,
     Marks,
     EmPulses,
+    Culture,
 }
 
 impl RasterLayer {
@@ -31,6 +34,7 @@ impl RasterLayer {
             "compaction" => Some(Self::Compaction),
             "marks" => Some(Self::Marks),
             "em_pulses" => Some(Self::EmPulses),
+            "culture" => Some(Self::Culture),
             _ => None,
         }
     }
@@ -447,12 +451,159 @@ pub fn render_raster(year_state: &HydratedYear, layer: RasterLayer) -> RasterOut
                         rgba[px_idx..px_idx + 4].copy_from_slice(&[226, 206, 168, a]);
                     }
                 }
-                RasterLayer::Marks | RasterLayer::EmPulses => unreachable!(),
+                RasterLayer::Marks | RasterLayer::EmPulses | RasterLayer::Culture => unreachable!(),
             }
         }
     }
 
     let _ = CHUNK_DIM;
+    RasterOutput {
+        width: out_w,
+        height: out_h,
+        scale,
+        rgba,
+    }
+}
+
+/// Render the 1990s Multi-Color 4x4 Bayer Cultural Atlas raster from `Dialect` communities.
+/// Single-culture regions use Bayer stipple so terrain/rivers stay legible underneath; overlapping
+/// non-Westphalian cultural regions (Motto 5) render crisp alternating diagonal stripes with a
+/// 1px darkened border along cultural frontiers.
+pub fn render_culture_raster(index: &RunIndex, year_state: &HydratedYear, year: u32) -> RasterOutput {
+    let w = year_state.width as u32;
+    let h = year_state.height as u32;
+    let scale = if w > 512 || h > 512 {
+        w.max(h).div_ceil(512).max(1)
+    } else {
+        1
+    };
+    let out_w = (w / scale).max(1);
+    let out_h = (h / scale).max(1);
+    let npix = (out_w * out_h) as usize;
+    let mut rgba = vec![0u8; npix * 4];
+
+    let Some(all_comms) = index.communities.get(&year) else {
+        return RasterOutput { width: out_w, height: out_h, scale, rgba };
+    };
+    let dialects: Vec<_> = all_comms
+        .iter()
+        .filter(|c| c.layer == CommunityLayer::Dialect)
+        .collect();
+    if dialects.is_empty() {
+        return RasterOutput { width: out_w, height: out_h, scale, rgba };
+    }
+
+    let agents = index.year_agents.get(&year).map(|v| v.as_slice()).unwrap_or(&[]);
+    let pos_by_id: BTreeMap<u64, (u16, u16)> = agents.iter().map(|a| (a.id, (a.x, a.y))).collect();
+
+    // Per-pixel top-2 cultural influences: (cluster_idx, score)
+    let mut best1_ci = vec![u16::MAX; npix];
+    let mut best1_sc = vec![0.0_f32; npix];
+    let mut best2_ci = vec![u16::MAX; npix];
+    let mut best2_sc = vec![0.0_f32; npix];
+
+    let rad_px = (14 / scale.max(1)).clamp(4, 16) as i32;
+    let rad_f = rad_px as f32;
+    let rad_sq = rad_f * rad_f;
+
+    let mut colors: Vec<[u8; 3]> = Vec::with_capacity(dialects.len());
+    for (ci, comm) in dialects.iter().enumerate() {
+        let (rgb, _) = cluster_color(&comm.id);
+        colors.push(rgb);
+        // Accumulate influence for this culture locally around its living members
+        let mut local_sc: BTreeMap<usize, f32> = BTreeMap::new();
+        for &mid in &comm.members {
+            let Some(&(ax, ay)) = pos_by_id.get(&mid) else { continue };
+            let cx = ((ax as u32) / scale).min(out_w - 1) as i32;
+            let cy = ((ay as u32) / scale).min(out_h - 1) as i32;
+            let y0 = (cy - rad_px).max(0);
+            let y1 = (cy + rad_px).min(out_h as i32 - 1);
+            let x0 = (cx - rad_px).max(0);
+            let x1 = (cx + rad_px).min(out_w as i32 - 1);
+            for py in y0..=y1 {
+                let dy = (py - cy) as f32;
+                let dy2 = dy * dy;
+                for px in x0..=x1 {
+                    let dx = (px - cx) as f32;
+                    let d2 = dx * dx + dy2;
+                    if d2 <= rad_sq {
+                        let k = 1.0 - unosim_core::math::sqrtf(d2) / (rad_f + 0.5);
+                        let w_val = k * k;
+                        let pidx = (py as u32 * out_w + px as u32) as usize;
+                        *local_sc.entry(pidx).or_insert(0.0) += w_val;
+                    }
+                }
+            }
+        }
+        let ci_u16 = ci as u16;
+        for (pidx, sc) in local_sc {
+            if sc > best1_sc[pidx] {
+                best2_ci[pidx] = best1_ci[pidx];
+                best2_sc[pidx] = best1_sc[pidx];
+                best1_ci[pidx] = ci_u16;
+                best1_sc[pidx] = sc;
+            } else if sc > best2_sc[pidx] {
+                best2_ci[pidx] = ci_u16;
+                best2_sc[pidx] = sc;
+            }
+        }
+    }
+
+    // Determine land-hugging winning owner per pixel
+    let base = &year_state.base;
+    let w_us = w as usize;
+    let mut owner = vec![u16::MAX; npix];
+    for oy in 0..out_h {
+        let sy0 = (oy * scale) as usize;
+        for ox in 0..out_w {
+            let sx0 = (ox * scale) as usize;
+            let pidx = (oy * out_w + ox) as usize;
+            let c1 = best1_ci[pidx];
+            if c1 == u16::MAX {
+                continue;
+            }
+            let is_ocean = base.get(sy0 * w_us + sx0).map(|b| b.elevation_m <= 0.0).unwrap_or(false);
+            let min_sc = if is_ocean { 0.55 } else { 0.14 };
+            if best1_sc[pidx] >= min_sc {
+                owner[pidx] = c1;
+            }
+        }
+    }
+
+    // Paint crisp 1px borders, 4x4 Bayer single-culture stipple, and diagonal multi-culture overlap stripes
+    for oy in 0..out_h {
+        for ox in 0..out_w {
+            let pidx = (oy * out_w + ox) as usize;
+            let c1 = owner[pidx];
+            if c1 == u16::MAX {
+                continue;
+            }
+            let rgb1 = colors[c1 as usize];
+            let is_border = (ox == 0 || owner[pidx - 1] != c1)
+                || (ox + 1 >= out_w || owner[pidx + 1] != c1)
+                || (oy == 0 || owner[pidx - out_w as usize] != c1)
+                || (oy + 1 >= out_h || owner[pidx + out_w as usize] != c1);
+            let px_i = pidx * 4;
+            if is_border {
+                let bcol = shade_rgb(rgb1, 0.52);
+                rgba[px_i..px_i + 4].copy_from_slice(&[bcol[0], bcol[1], bcol[2], 235]);
+            } else {
+                let c2 = best2_ci[pidx];
+                let has_overlap = c2 != u16::MAX && best2_sc[pidx] >= best1_sc[pidx] * 0.45 && best2_sc[pidx] >= 0.14;
+                let thresh = BAYER_4X4[(oy & 3) as usize][(ox & 3) as usize];
+                if has_overlap {
+                    let stripe = ((ox + oy) / 2) & 1;
+                    let col = if stripe == 0 { rgb1 } else { colors[c2 as usize] };
+                    if thresh < 0.68 {
+                        rgba[px_i..px_i + 4].copy_from_slice(&[col[0], col[1], col[2], 195]);
+                    }
+                } else if thresh < 0.56 {
+                    rgba[px_i..px_i + 4].copy_from_slice(&[rgb1[0], rgb1[1], rgb1[2], 180]);
+                }
+            }
+        }
+    }
+
     RasterOutput {
         width: out_w,
         height: out_h,
@@ -525,5 +676,98 @@ mod tests {
         // River pixel at (201, 100) must survive 2x2 pooling at (100, 50) as blue channel dominant
         let px = ((50 * 512 + 100) * 4) as usize;
         assert!(r1024.rgba[px + 2] > r1024.rgba[px], "river pixel should be preserved under 2x2 mip pooling");
+    }
+
+    #[test]
+    fn culture_raster_renders_distinct_colors_and_overlap_stripes() {
+        let cfg = ProfileConfig::research_default(11, 64);
+        let (sim, _) = WorldSim::new(cfg, 8);
+        let meta = unosim_sim::ArchiveMeta::from_sim(&sim, 8);
+        let kf = sim.to_dynamic_keyframe();
+        let (mut agents, assemblies, tom, lex) = crate::index::extract_year_records(&kf, &BTreeMap::new());
+        let hyd = HydratedYear::from_world_sim(0, sim);
+        // Place two sympatric dialect clusters overlapping near (32, 32) on land
+        let mut base = (*hyd.base).clone();
+        for b in &mut base {
+            b.elevation_m = 40.0;
+        }
+        let hyd_land = HydratedYear {
+            year: 0,
+            width: hyd.width,
+            height: hyd.height,
+            base: std::sync::Arc::new(base),
+            dynamic: hyd.dynamic,
+        };
+        for (i, a) in agents.iter_mut().enumerate() {
+            a.x = 30 + (i as u16 % 4);
+            a.y = 30 + (i as u16 / 4);
+        }
+        let m1: Vec<u64> = agents.iter().take(4).map(|a| a.id).collect();
+        let m2: Vec<u64> = agents.iter().skip(4).map(|a| a.id).collect();
+        let c1 = crate::cluster::CommunityCluster {
+            id: "C-D01".into(),
+            layer: CommunityLayer::Dialect,
+            year: 0,
+            members: m1,
+            centroid: (31.0, 30.0),
+            core_point: (31.0, 30.0),
+            hull: Vec::new(),
+            mean_mass_kg: 50.0,
+            mean_homeothermy: 0.5,
+            mean_affiliation: 0.1,
+            repro_counts: [1, 1, 1, 1],
+            parent_ids: Vec::new(),
+        };
+        let c2 = crate::cluster::CommunityCluster {
+            id: "C-D02".into(),
+            layer: CommunityLayer::Dialect,
+            year: 0,
+            members: m2,
+            centroid: (32.0, 31.0),
+            core_point: (32.0, 31.0),
+            hull: Vec::new(),
+            mean_mass_kg: 50.0,
+            mean_homeothermy: 0.5,
+            mean_affiliation: 0.1,
+            repro_counts: [1, 1, 1, 1],
+            parent_ids: Vec::new(),
+        };
+        let idx = RunIndex {
+            meta,
+            years: vec![0],
+            has_exact_lineage: false,
+            has_localized_peaks: false,
+            base_grid: std::sync::Arc::clone(&hyd_land.base),
+            summaries: BTreeMap::new(),
+            peaks: BTreeMap::new(),
+            birth_parents: BTreeMap::new(),
+            year_agents: BTreeMap::from([(0, agents)]),
+            year_assemblies: BTreeMap::from([(0, assemblies)]),
+            agent_paths: BTreeMap::new(),
+            year_tom_edges: BTreeMap::from([(0, tom)]),
+            year_lexicon_sets: BTreeMap::from([(0, lex)]),
+            communities: BTreeMap::from([(0, vec![c1, c2])]),
+            community_paths: BTreeMap::new(),
+            community_transitions: Vec::new(),
+        };
+        let out = render_culture_raster(&idx, &hyd_land, 0);
+        assert_eq!(out.width, 64);
+        assert_eq!(out.height, 64);
+        assert_eq!(out.rgba.len(), 64 * 64 * 4);
+        let (rgb1, _) = cluster_color("C-D01");
+        let (rgb2, _) = cluster_color("C-D02");
+        let mut saw_c1 = false;
+        let mut saw_c2 = false;
+        for chunk in out.rgba.chunks_exact(4) {
+            if chunk[3] > 0 {
+                if chunk[0] == rgb1[0] && chunk[1] == rgb1[1] && chunk[2] == rgb1[2] {
+                    saw_c1 = true;
+                }
+                if chunk[0] == rgb2[0] && chunk[1] == rgb2[1] && chunk[2] == rgb2[2] {
+                    saw_c2 = true;
+                }
+            }
+        }
+        assert!(saw_c1 && saw_c2, "overlapping sympatric cultures must both paint distinct atlas colors");
     }
 }

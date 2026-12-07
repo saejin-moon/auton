@@ -1,6 +1,7 @@
 //! Deterministic Agent Network (`TomModel` + Lineage / Genetic Similarity + Dialect)
 //! and Culture & Mind Network builders (`BTreeMap`-only).
 
+use crate::cluster::{CommunityLayer, cluster_color};
 use crate::index::RunIndex;
 use crate::store::HydratedYear;
 use crate::svg::render_glyph_svg;
@@ -17,6 +18,7 @@ pub struct GraphNode {
     pub label: String,
     pub kind: String,
     pub group: String,
+    pub color_hex: String,
     pub size: f32,
     pub detail: String,
     pub entity_url: Option<String>,
@@ -50,6 +52,15 @@ pub struct EvolutionPoint {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FactionSummary {
+    pub id: String,
+    pub member_count: usize,
+    pub color_hex: String,
+    pub mean_mass_kg: f32,
+    pub mean_affiliation: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentNetworkPayload {
     pub year: u32,
     pub lineage_mode: &'static str,
@@ -57,6 +68,7 @@ pub struct AgentNetworkPayload {
     pub total_agents: usize,
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,
+    pub factions: Vec<FactionSummary>,
     pub evolution_series: Vec<EvolutionPoint>,
 }
 
@@ -121,12 +133,23 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
     let kept: BTreeSet<u64> = slice.iter().map(|a| a.id).collect();
 
     let mut nodes = Vec::with_capacity(slice.len());
+    let mut group_counts: BTreeMap<String, usize> = BTreeMap::new();
     for a in slice {
+        // Prefer Social faction (`C-S...`), then Dialect (`C-D...`), then Spatial (`C-P...`), else solitary
         let group = a
             .community_ids
-            .first()
+            .iter()
+            .find(|c| c.starts_with("C-S"))
+            .or_else(|| a.community_ids.iter().find(|c| c.starts_with("C-D")))
+            .or_else(|| a.community_ids.first())
             .cloned()
             .unwrap_or_else(|| "solitary".to_string());
+        *group_counts.entry(group.clone()).or_insert(0) += 1;
+        let color_hex = if group == "solitary" {
+            "#7c94a8".to_string()
+        } else {
+            cluster_color(&group).1.to_string()
+        };
         let handle = format_agent_handle(a.id);
         let gen_num = (a.id >> 32) as u32;
         let thermo = if a.homeothermy >= 0.6 {
@@ -141,6 +164,7 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
             label: handle,
             kind: repro_label(a.repro_mode).to_string(),
             group,
+            color_hex,
             size: (a.body_mass_kg / 20.0).clamp(3.0, 8.0),
             detail: format!(
                 "{:.0}kg · {} · aff {:+.2} · ({},{})",
@@ -325,6 +349,40 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
         })
         .collect();
 
+    let mut factions: Vec<FactionSummary> = Vec::new();
+    let comm_by_id: BTreeMap<&str, &crate::cluster::CommunityCluster> = index
+        .communities
+        .get(&year)
+        .map(|list| list.iter().map(|c| (c.id.as_str(), c)).collect())
+        .unwrap_or_default();
+    for (gid, cnt) in &group_counts {
+        if gid == "solitary" {
+            continue;
+        }
+        let (mean_mass_kg, mean_affiliation) = comm_by_id
+            .get(gid.as_str())
+            .map(|c| (c.mean_mass_kg, c.mean_affiliation))
+            .unwrap_or((50.0, 0.0));
+        factions.push(FactionSummary {
+            id: gid.clone(),
+            member_count: *cnt,
+            color_hex: cluster_color(gid).1.to_string(),
+            mean_mass_kg,
+            mean_affiliation,
+        });
+    }
+    factions.sort_by(|a, b| b.member_count.cmp(&a.member_count).then_with(|| a.id.cmp(&b.id)));
+    if let Some(&sol_cnt) = group_counts.get("solitary") {
+        factions.push(FactionSummary {
+            id: "solitary".to_string(),
+            member_count: sol_cnt,
+            color_hex: "#7c94a8".to_string(),
+            mean_mass_kg: 0.0,
+            mean_affiliation: 0.0,
+        });
+    }
+    let _ = CommunityLayer::Social;
+
     AgentNetworkPayload {
         year,
         lineage_mode,
@@ -332,6 +390,7 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
         total_agents,
         nodes,
         edges,
+        factions,
         evolution_series,
     }
 }
@@ -441,6 +500,7 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
             label: format!("{} ({})", c.id, c.members.len()),
             kind: "community".to_string(),
             group: c.layer.key().to_string(),
+            color_hex: cluster_color(&c.id).1.to_string(),
             size: (4.0 + (c.members.len() as f32) * 0.25).min(12.0),
             detail: format!("{} · {} members", c.layer.label(), c.members.len()),
             entity_url: Some(format!("/api/community/{}?year={}", c.id, year)),
@@ -464,6 +524,7 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
                 label: hex.clone(),
                 kind: "symbol".to_string(),
                 group: "lexicon".to_string(),
+                color_hex: "#ffbf30".to_string(),
                 size: (3.0 + (bearers as f32) * 0.3).min(8.5),
                 detail: format!("{} ({} bearers)", tr, bearers),
                 entity_url: None,
@@ -506,6 +567,7 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
             label: seq.clone(),
             kind: "habit".to_string(),
             group: "tradition".to_string(),
+            color_hex: "#44ee88".to_string(),
             size: (3.0 + (bearers as f32) * 0.35).min(9.0),
             detail: format!("{} bearers · {} uses · avg {:+.2}", bearers, total_uses, mean_reward),
             entity_url: None,

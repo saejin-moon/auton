@@ -1,10 +1,11 @@
 //! Localhost-only `axum` HTTP server powering the 1990s pure-canvas `unosim-translate` desktop:
 //! minimal `<canvas>` shell, binary RGBA cartographic rasters, and structured JSON endpoints.
 
+use crate::cluster::cluster_color;
 use crate::compare::{ComparePayload, build_comparison, format_repro_command};
 use crate::graphs::{build_agent_network, build_culture_network};
 use crate::index::RunIndex;
-use crate::raster::{RasterLayer, render_raster};
+use crate::raster::{RasterLayer, render_culture_raster, render_raster};
 use crate::store::{RunSlot, WorldStore};
 use crate::translate::{
     TranslatedBlock, format_agent_handle, format_symbol_hex, motor_name, stratum_name,
@@ -157,10 +158,17 @@ async fn api_raster(
         return (StatusCode::BAD_REQUEST, "unknown raster layer").into_response();
     };
     let slot = parse_run(q.run.as_deref());
+    let Some(idx) = store.index(slot) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let Ok(hyd) = store.get_year(slot, year) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let r = render_raster(&hyd, layer);
+    let r = if layer == RasterLayer::Culture {
+        render_culture_raster(idx, &hyd, year)
+    } else {
+        render_raster(&hyd, layer)
+    };
     let mut resp = r.rgba.into_response();
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
@@ -196,6 +204,8 @@ struct OverlayCommunity<'a> {
     layer: &'static str,
     member_count: usize,
     centroid: (f32, f32),
+    core_point: (f32, f32),
+    color_hex: &'static str,
     hull: &'a [(f32, f32)],
 }
 
@@ -262,6 +272,8 @@ async fn api_overlay(
                     layer: c.layer.key(),
                     member_count: c.members.len(),
                     centroid: c.centroid,
+                    core_point: c.core_point,
+                    color_hex: cluster_color(&c.id).1,
                     hull: &c.hull,
                 })
                 .collect()

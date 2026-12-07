@@ -40,6 +40,44 @@ impl CommunityLayer {
     }
 }
 
+/// High-contrast 1990s Cultural Atlas & Faction Constellation palette (12 distinct hues).
+pub const ATLAS_PALETTE: [([u8; 3], &str); 12] = [
+    ([255, 190, 59], "#ffbe3b"),  // Amber Gold
+    ([56, 217, 245], "#38d9f5"),  // Electric Cyan
+    ([255, 107, 107], "#ff6b6b"), // Coral Red
+    ([105, 232, 107], "#69e86b"), // Emerald Mint
+    ([206, 130, 255], "#ce82ff"), // Bright Violet
+    ([255, 153, 85], "#ff9955"),  // Terracotta Orange
+    ([68, 229, 181], "#44e5b5"),  // Seafoam Teal
+    ([255, 119, 187], "#ff77bb"), // Rose Magenta
+    ([255, 230, 102], "#ffe666"), // Sunburst Yellow
+    ([102, 163, 255], "#66a3ff"), // Cobalt Blue
+    ([184, 224, 75], "#b8e04b"),  // Chartreuse Lime
+    ([245, 110, 255], "#f56eff"), // Orchid Fuchsia
+];
+
+/// Deterministically map a stable community ID (`C-S01`, `C-D03`, etc.) to a palette color.
+pub fn cluster_color(id: &str) -> ([u8; 3], &'static str) {
+    let mut num: usize = 0;
+    let mut saw_digit = false;
+    for b in id.bytes() {
+        if b.is_ascii_digit() {
+            num = num.wrapping_mul(10).wrapping_add((b - b'0') as usize);
+            saw_digit = true;
+        }
+    }
+    let idx = if saw_digit && num > 0 {
+        (num - 1) % ATLAS_PALETTE.len()
+    } else {
+        let mut h: usize = 5381;
+        for b in id.bytes() {
+            h = h.wrapping_mul(33).wrapping_add(b as usize);
+        }
+        h % ATLAS_PALETTE.len()
+    };
+    ATLAS_PALETTE[idx]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommunityCluster {
     pub id: String,
@@ -47,6 +85,8 @@ pub struct CommunityCluster {
     pub year: u32,
     pub members: Vec<u64>,
     pub centroid: (f32, f32),
+    /// Densest populated member coordinate (medoid) so map labels never float over empty ocean.
+    pub core_point: (f32, f32),
     pub hull: Vec<(f32, f32)>,
     pub mean_mass_kg: f32,
     pub mean_homeothermy: f32,
@@ -200,6 +240,31 @@ fn finalize_cluster(
         }
     }
     let centroid = (cx / n, cy / n);
+    // Pick densest member medoid within 16 tiles (tie-break closest to centroid)
+    let mut core_point = centroid;
+    if !pts.is_empty() {
+        let mut best_cnt = 0usize;
+        let mut best_d2 = f32::MAX;
+        let step = (pts.len() / 64).max(1);
+        for &(px, py) in pts.iter().step_by(step) {
+            let mut cnt = 0usize;
+            for &(qx, qy) in pts.iter().step_by(step) {
+                let dx = px - qx;
+                let dy = py - qy;
+                if dx * dx + dy * dy <= 256.0 {
+                    cnt += 1;
+                }
+            }
+            let cdx = px - centroid.0;
+            let cdy = py - centroid.1;
+            let cd2 = cdx * cdx + cdy * cdy;
+            if cnt > best_cnt || (cnt == best_cnt && cd2 < best_d2) {
+                best_cnt = cnt;
+                best_d2 = cd2;
+                core_point = (px, py);
+            }
+        }
+    }
     let hull = compute_padded_hull(&pts);
     CommunityCluster {
         id: String::new(),
@@ -207,6 +272,7 @@ fn finalize_cluster(
         year,
         members,
         centroid,
+        core_point,
         hull,
         mean_mass_kg: mass / n,
         mean_homeothermy: endo / n,
@@ -230,49 +296,101 @@ pub fn cluster_year(
     let by_id: BTreeMap<u64, &AgentYearRecord> = agents.iter().map(|a| (a.id, a)).collect();
     let mut out = Vec::new();
 
-    // 1. Social-Bond Clusters: damped synchronous weighted label propagation (16 iters, min_size >= 2)
+    // 1. Social-Bond Clusters: deterministic greedy modularity optimization (Louvain Phase 1)
+    //    with null-model resolution penalty (`gamma`) so thriving dense graphs resolve into real
+    //    local social factions instead of snowballing into one 392-agent blob!
     {
+        fn partition_modularity(
+            adj: &BTreeMap<u64, Vec<(u64, f32)>>,
+            nodes: &[u64],
+            gamma: f32,
+        ) -> BTreeMap<u64, Vec<u64>> {
+            let node_set: BTreeSet<u64> = nodes.iter().copied().collect();
+            let mut deg: BTreeMap<u64, f32> = BTreeMap::new();
+            let mut two_m = 0.0_f32;
+            for &u in nodes {
+                let mut d = 0.0_f32;
+                if let Some(nbrs) = adj.get(&u) {
+                    for &(v, w) in nbrs {
+                        if node_set.contains(&v) {
+                            d += w;
+                        }
+                    }
+                }
+                deg.insert(u, d);
+                two_m += d;
+            }
+            if two_m <= 1e-6 {
+                return BTreeMap::new();
+            }
+            let mut comm: BTreeMap<u64, u64> = nodes.iter().map(|&u| (u, u)).collect();
+            let mut comm_vol: BTreeMap<u64, f32> = deg.clone();
+            for _ in 0..16 {
+                let mut changed = false;
+                for &u in nodes {
+                    let ku = deg[&u];
+                    if ku <= 1e-6 {
+                        continue;
+                    }
+                    let cur = comm[&u];
+                    if let Some(v) = comm_vol.get_mut(&cur) {
+                        *v = (*v - ku).max(0.0);
+                    }
+                    let mut k_in: BTreeMap<u64, f32> = BTreeMap::new();
+                    k_in.insert(cur, 0.0);
+                    if let Some(nbrs) = adj.get(&u) {
+                        for &(nb, w) in nbrs {
+                            if let Some(&c_nb) = comm.get(&nb) {
+                                *k_in.entry(c_nb).or_insert(0.0) += w;
+                            }
+                        }
+                    }
+                    let mut best_c = cur;
+                    let mut best_gain = f32::NEG_INFINITY;
+                    for (c, k_uc) in k_in {
+                        let vol_c = comm_vol.get(&c).copied().unwrap_or(0.0);
+                        let gain = k_uc - gamma * (ku * vol_c) / two_m;
+                        if gain > best_gain + 1e-6 || ((gain - best_gain).abs() <= 1e-6 && c < best_c) {
+                            best_gain = gain;
+                            best_c = c;
+                        }
+                    }
+                    comm.insert(u, best_c);
+                    *comm_vol.entry(best_c).or_insert(0.0) += ku;
+                    if best_c != cur {
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            let mut groups: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+            for (u, c) in comm {
+                groups.entry(c).or_default().push(u);
+            }
+            groups
+        }
+
         let mut adj: BTreeMap<u64, Vec<(u64, f32)>> = BTreeMap::new();
         for &(a, b, w) in tom_edges {
-            if w > 0.0 && by_id.contains_key(&a) && by_id.contains_key(&b) {
+            if w > 0.0 && a != b && by_id.contains_key(&a) && by_id.contains_key(&b) {
                 adj.entry(a).or_default().push((b, w));
                 adj.entry(b).or_default().push((a, w));
             }
         }
-        let mut labels: BTreeMap<u64, u64> = adj.keys().map(|&id| (id, id)).collect();
         let ordered_nodes: Vec<u64> = adj.keys().copied().collect();
-        for _ in 0..16 {
-            let mut changed = false;
-            for &u in &ordered_nodes {
-                let nbrs = &adj[&u];
-                let mut score: BTreeMap<u64, f32> = BTreeMap::new();
-                *score.entry(labels[&u]).or_insert(0.0) += 0.25;
-                for &(v, w) in nbrs {
-                    *score.entry(labels[&v]).or_insert(0.0) += w;
-                }
-                let mut best_lbl = labels[&u];
-                let mut best_w = -1.0_f32;
-                for (lbl, w) in score {
-                    if w > best_w + 1e-6 || ((w - best_w).abs() <= 1e-6 && lbl < best_lbl) {
-                        best_w = w;
-                        best_lbl = lbl;
+        let initial_groups = partition_modularity(&adj, &ordered_nodes, 1.15);
+        for (_, members) in initial_groups {
+            if members.len() > 80 && ordered_nodes.len() >= 100 {
+                // Sub-partition overly large dense super-cliques at higher resolution
+                let sub = partition_modularity(&adj, &members, 1.85);
+                for (_, sm) in sub {
+                    if sm.len() >= 2 {
+                        out.push(finalize_cluster(CommunityLayer::Social, year, sm, &by_id));
                     }
                 }
-                if best_lbl != labels[&u] {
-                    labels.insert(u, best_lbl);
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        let mut groups: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
-        for (u, lbl) in labels {
-            groups.entry(lbl).or_default().push(u);
-        }
-        for (_, members) in groups {
-            if members.len() >= 2 {
+            } else if members.len() >= 2 {
                 out.push(finalize_cluster(CommunityLayer::Social, year, members, &by_id));
             }
         }
@@ -404,43 +522,101 @@ pub fn cluster_year(
             }
         }
 
+        // Phase C (populated worlds n >= 40): Ward minimum-variance consolidation!
+        // Merging by Ward cost `d^2 * (n_i * n_j) / (n_i + n_j)` absorbs tiny 1-3 agent shards
+        // first while preventing two large regional dialect families from snowballing into one blob.
+        if n >= 40 {
+            let target_k = if n >= 160 { 8usize } else { 6usize };
+            let max_ward_dist = (median * 2.4).max(0.22);
+            while protos.len() > target_k {
+                let m = protos.len();
+                let centroids: Vec<[f32; 8]> = protos.iter().map(|p| p.centroid()).collect();
+                let mut best_pair: Option<(usize, usize)> = None;
+                let mut best_cost = f32::MAX;
+                for i in 0..m {
+                    let ni = protos[i].members.len() as f32;
+                    for j in (i + 1)..m {
+                        let d = dialect_dist(&centroids[i], &centroids[j]);
+                        if d > max_ward_dist {
+                            continue;
+                        }
+                        let nj = protos[j].members.len() as f32;
+                        let jacc = lexicon_jaccard(Some(&protos[i].syms), Some(&protos[j].syms));
+                        let d_eff = d * (1.0 - 0.25 * jacc);
+                        let ward = (d_eff * d_eff) * (ni * nj) / (ni + nj).max(1.0);
+                        if ward < best_cost {
+                            best_cost = ward;
+                            best_pair = Some((i, j));
+                        }
+                    }
+                }
+                let Some((i, j)) = best_pair else { break };
+                let removed = protos.remove(j);
+                let target = &mut protos[i];
+                for k in 0..8 {
+                    target.sum_vec[k] += removed.sum_vec[k];
+                }
+                target.members.extend(removed.members);
+                for sym in removed.syms {
+                    if target.syms.len() < 48 {
+                        target.syms.insert(sym);
+                    }
+                }
+            }
+        }
+
+        let min_dialect_size = if n >= 40 { 4 } else { 2 };
         for mut p in protos {
-            if p.members.len() >= 2 {
+            if p.members.len() >= min_dialect_size {
                 p.members.sort_unstable();
                 out.push(finalize_cluster(CommunityLayer::Dialect, year, p.members, &by_id));
             }
         }
     }
 
-    // 3. Spatial Co-Habitation Hulls: deterministic DBSCAN (r <= 16 tiles, min_pts >= 2)
+    // 3. Spatial Co-Habitation Zones: true deterministic core-point DBSCAN!
+    //    Populated worlds (n >= 25) require core density (`eps = 11`, `min_pts = 4`) so sparse
+    //    wanderers never chain two separate valleys into one continent-wide polygon.
     {
         let n = agents.len();
-        let r_sq = 16.0_f32 * 16.0_f32;
-        let mut visited = vec![false; n];
+        let (eps, min_pts) = if n >= 25 { (11.0_f32, 4usize) } else { (16.0_f32, 2usize) };
+        let r_sq = eps * eps;
+        let mut nbrs: Vec<Vec<usize>> = vec![Vec::new(); n];
         for i in 0..n {
-            if visited[i] {
+            let xi = agents[i].x as f32;
+            let yi = agents[i].y as f32;
+            for j in (i + 1)..n {
+                let dx = agents[j].x as f32 - xi;
+                let dy = agents[j].y as f32 - yi;
+                if dx * dx + dy * dy <= r_sq {
+                    nbrs[i].push(j);
+                    nbrs[j].push(i);
+                }
+            }
+        }
+        // `cluster_of[i]`: 0 = unvisited/noise, >0 = 1-based cluster ID
+        let mut cluster_of = vec![0usize; n];
+        let mut next_cid = 0usize;
+        for i in 0..n {
+            if cluster_of[i] != 0 || nbrs[i].len() + 1 < min_pts {
                 continue;
             }
-            let mut queue = vec![i];
-            visited[i] = true;
-            let mut comp = Vec::new();
+            next_cid += 1;
+            cluster_of[i] = next_cid;
+            let mut queue: Vec<usize> = vec![i];
+            let mut comp = vec![agents[i].id];
             while let Some(u) = queue.pop() {
-                comp.push(agents[u].id);
-                let ux = agents[u].x as f32;
-                let uy = agents[u].y as f32;
-                for v in 0..n {
-                    if visited[v] {
-                        continue;
-                    }
-                    let dx = agents[v].x as f32 - ux;
-                    let dy = agents[v].y as f32 - uy;
-                    if dx * dx + dy * dy <= r_sq {
-                        visited[v] = true;
-                        queue.push(v);
+                for &v in &nbrs[u] {
+                    if cluster_of[v] == 0 {
+                        cluster_of[v] = next_cid;
+                        comp.push(agents[v].id);
+                        if nbrs[v].len() + 1 >= min_pts {
+                            queue.push(v);
+                        }
                     }
                 }
             }
-            if comp.len() >= 2 {
+            if comp.len() >= min_pts.max(2) {
                 out.push(finalize_cluster(CommunityLayer::Spatial, year, comp, &by_id));
             }
         }
@@ -616,6 +792,7 @@ mod tests {
             year,
             members,
             centroid,
+            core_point: centroid,
             hull: Vec::new(),
             mean_mass_kg: 50.0,
             mean_homeothermy: 0.5,
@@ -701,5 +878,39 @@ mod tests {
             "expected 3 coherent converged sub-dialects across 600 interleaved agents, got {:?}",
             dialect.iter().map(|c| c.members.len()).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn modularity_social_and_dbscan_spatial_prevent_giant_blob_snowball() {
+        // Two dense 15-agent communities connected by 2 weak bridge edges + 2 sparse spatial
+        // wanderers standing between two dense 15-agent settlements.
+        let mut agents = Vec::new();
+        let mut tom_edges = Vec::new();
+        for g in 0..2_u64 {
+            let bx = if g == 0 { 40u16 } else { 90u16 };
+            for i in 0..15_u64 {
+                let id = g * 15 + i + 1;
+                let x = bx + (i % 4) as u16;
+                let y = 50 + (i / 4) as u16;
+                agents.push(make_test_agent(id, x, y, [g as f32 * 0.4, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
+                for j in 0..i {
+                    let other = g * 15 + j + 1;
+                    tom_edges.push((id, other, 1.0));
+                }
+            }
+        }
+        // Weak cross-faction bridges
+        tom_edges.push((1, 16, 0.3));
+        tom_edges.push((2, 17, 0.3));
+        // Sparse wanderers chaining the 50-tile gap at 10-tile steps (single-linkage would merge!)
+        for k in 0..4_u64 {
+            agents.push(make_test_agent(100 + k, 50 + (k as u16) * 10, 52, [0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
+        }
+
+        let clusters = cluster_year(3, &agents, &tom_edges, &BTreeMap::new());
+        let social: Vec<_> = clusters.iter().filter(|c| c.layer == CommunityLayer::Social).collect();
+        let spatial: Vec<_> = clusters.iter().filter(|c| c.layer == CommunityLayer::Spatial).collect();
+        assert_eq!(social.len(), 2, "modularity must keep two weakly bridged cliques separate, got {:?}", social.iter().map(|c| c.members.len()).collect::<Vec<_>>());
+        assert_eq!(spatial.len(), 2, "core-point DBSCAN must keep two settlements separate across sparse wanderers, got {:?}", spatial.iter().map(|c| c.members.len()).collect::<Vec<_>>());
     }
 }
