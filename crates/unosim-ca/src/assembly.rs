@@ -280,12 +280,12 @@ impl StructuralAssembly {
         let mut max_focus = 1.0_f32;
         let mut best_cavity_vol = 0.0_f32;
 
-        let n_len = self.nodes.len();
+        let n_len = self.nodes.len().min(MAX_ASSEMBLY_NODES);
         let mut is_cond = [false; MAX_ASSEMBLY_NODES];
         let mut is_brine = [false; MAX_ASSEMBLY_NODES];
         let mut node_redox = [0.0_f32; MAX_ASSEMBLY_NODES];
 
-        for (idx, n) in self.nodes.iter().enumerate() {
+        for (idx, n) in self.nodes.iter().take(n_len).enumerate() {
             let p = n.comp.derive_props(n.temp_k);
             let fluid_m = n.cavity_fluid.mass_kg();
             total_mass += p.mass_kg + fluid_m;
@@ -695,12 +695,12 @@ impl StructuralAssembly {
             }
         }
 
-        // 4. Full 2D Kinematics: Archimedes Buoyancy, Rolling Friction & Aerodynamic Lift/Drag
+        // 4. Coupled 3D Kinematics: Archimedes Buoyancy, Rolling Friction & Aerodynamic Lift/Drag
+        //    Sub-stepped together so horizontal drag, ambient wind, aerodynamic lift, and waterline
+        //    buoyancy evolve consistently across large dt=10s Level-2 steps without buoyancy cannons
+        //    or ad-hoc airspeed decay.
         let m = self.cache.total_mass_kg.max(0.01);
         let weight_n = m * GRAVITY_M_S2;
-        let speed_h = sqrtf(self.vx_m_s * self.vx_m_s + self.vy_m_s * self.vy_m_s);
-        let airspeed = speed_h + env.wind_speed_m_s.max(0.0);
-
         let cl = if self.cache.effective_wing_area_m2 > 1e-4 {
             clamp_finite(
                 self.cache.effective_lift_cl + 2.0 * std::f32::consts::PI * (env.angle_of_attack_rad - 0.10),
@@ -710,87 +710,123 @@ impl StructuralAssembly {
         } else {
             0.0
         };
-        let rho_air = AIR_DENSITY_KG_M3 * expf(-(self.z_m.max(0.0)) / 8500.0);
-        let lift_n = 0.5 * rho_air * airspeed * airspeed * cl * self.cache.effective_wing_area_m2;
-        let aero_drag_n = 0.5
-            * rho_air
-            * airspeed
-            * airspeed
-            * self.cache.effective_drag_cd
-            * self.cache.effective_wing_area_m2.max(0.05);
-        rep.lift_force_n = lift_n;
-        rep.drag_force_n = aero_drag_n;
-
         let water_surface_z = env.terrain_elev_m + env.water_depth_m;
         let hull_height_m = cbrtf((self.cache.displaced_water_mass_kg / WATER_DENSITY_KG_M3).max(0.001)).max(0.15);
-        let submerged_frac = if env.water_depth_m > 0.1 && self.z_m < water_surface_z {
-            clamp_finite((water_surface_z - self.z_m) / hull_height_m, 0.0, 1.0)
-        } else {
-            0.0
-        };
-        let buoyant_n = self.cache.displaced_water_mass_kg * GRAVITY_M_S2 * submerged_frac;
-        rep.buoyant_force_n = buoyant_n;
-        rep.is_floating = env.water_depth_m > 0.1
-            && self.cache.displaced_water_mass_kg * GRAVITY_M_S2 >= weight_n
-            && self.z_m <= water_surface_z + 0.15;
-
-        let on_ground = self.z_m <= env.terrain_elev_m + 0.05 && !rep.is_floating;
         let mu = self.cache.effective_rolling_mu_base + 0.35 * clamp_finite(env.terrain_roughness, 0.0, 1.0);
-        let ground_drag_n = if on_ground {
-            ((weight_n - lift_n).max(0.0)) * mu
-        } else if rep.is_floating {
-            0.5 * WATER_DENSITY_KG_M3 * speed_h * speed_h * 0.04
-        } else {
-            0.0
-        };
-        let slope_n = if on_ground { weight_n * sinf(env.terrain_slope_rad) } else { 0.0 };
-
         let dir_x = cosf(env.thrust_heading_rad);
         let dir_y = sinf(env.thrust_heading_rad);
-        let total_drag_n = aero_drag_n + ground_drag_n;
-        // Apply thrust along heading and cap resistive drag so it never reverses static objects
         let total_thrust_n = env.external_thrust_n + rotor_thrust_n;
-        let fx_drive = total_thrust_n * dir_x - slope_n * dir_x;
-        let fy_drive = total_thrust_n * dir_y - slope_n * dir_y;
-        let mut vx_next = self.vx_m_s + (fx_drive / m) * dt;
-        let mut vy_next = self.vy_m_s + (fy_drive / m) * dt;
-        let v_mag = sqrtf(vx_next * vx_next + vy_next * vy_next);
-        let drag_dv = (total_drag_n / m) * dt;
-        if v_mag <= drag_dv {
-            vx_next = 0.0;
-            vy_next = 0.0;
-        } else if v_mag > 1e-6 {
-            let scale = (v_mag - drag_dv) / v_mag;
-            vx_next *= scale;
-            vy_next *= scale;
-        }
-        let h_damp = if on_ground { expf(-0.45 * dt) } else { expf(-0.08 * dt) };
-        self.vx_m_s = clamp_finite(vx_next * h_damp, -250.0, 250.0);
-        self.vy_m_s = clamp_finite(vy_next * h_damp, -250.0, 250.0);
-        self.x_m += self.vx_m_s * dt;
-        self.y_m += self.vy_m_s * dt;
+        let wind_m_s = env.wind_speed_m_s.max(0.0);
 
-        // Vertical integration (Lift + Buoyancy vs Weight, stabilized at waterline when floating)
-        if rep.is_floating && lift_n < weight_n {
-            let eq_submerged = clamp_finite(
-                weight_n / (self.cache.displaced_water_mass_kg * GRAVITY_M_S2).max(1e-3),
-                0.05,
-                1.0,
-            );
-            let eq_z = (water_surface_z - eq_submerged * hull_height_m).max(env.terrain_elev_m);
-            self.z_m += (eq_z - self.z_m) * clamp_finite(0.4 * dt, 0.05, 1.0);
-            self.vz_m_s = 0.0;
-        } else {
-            let az = (lift_n + buoyant_n - weight_n) / m;
-            self.vz_m_s = clamp_finite((self.vz_m_s + az * dt) * expf(-0.35 * dt), -80.0, 80.0);
-            self.z_m += self.vz_m_s * dt;
-            if self.z_m <= env.terrain_elev_m {
-                self.z_m = env.terrain_elev_m;
-                if self.vz_m_s < 0.0 {
-                    self.vz_m_s = 0.0;
+        let sub_steps = (dt.ceil() as u32).clamp(1, 10);
+        let sub_dt = dt / (sub_steps as f32);
+        let mut last_lift_n = 0.0_f32;
+        let mut last_aero_drag_n = 0.0_f32;
+        let mut last_buoy_n = 0.0_f32;
+        let mut last_floating = false;
+
+        for _ in 0..sub_steps {
+            let sub_speed_h = sqrtf(self.vx_m_s * self.vx_m_s + self.vy_m_s * self.vy_m_s);
+            let sub_airspeed = sub_speed_h + wind_m_s;
+            let sub_rho = AIR_DENSITY_KG_M3 * expf(-(self.z_m.max(0.0)) / 8500.0);
+            let sub_lift = (0.5 * sub_rho * sub_airspeed * sub_airspeed * cl * self.cache.effective_wing_area_m2)
+                .min(weight_n * 2.5);
+            let sub_aero_drag = 0.5
+                * sub_rho
+                * sub_airspeed
+                * sub_airspeed
+                * self.cache.effective_drag_cd
+                * self.cache.effective_wing_area_m2.max(0.05);
+
+            let sub_frac = if env.water_depth_m > 0.1 && self.z_m < water_surface_z {
+                clamp_finite((water_surface_z - self.z_m) / hull_height_m, 0.0, 1.0)
+            } else {
+                0.0
+            };
+            let sub_buoy = self.cache.displaced_water_mass_kg * GRAVITY_M_S2 * sub_frac;
+            let sub_floating = env.water_depth_m > 0.1
+                && self.cache.displaced_water_mass_kg * GRAVITY_M_S2 >= weight_n
+                && self.z_m <= water_surface_z + 0.15;
+            let sub_on_ground = self.z_m <= env.terrain_elev_m + 0.05 && !sub_floating;
+
+            let sub_ground_drag = if sub_on_ground {
+                ((weight_n - sub_lift).max(0.0)) * mu
+            } else if sub_floating || sub_frac > 0.0 {
+                0.5 * WATER_DENSITY_KG_M3 * sub_speed_h * sub_speed_h * 0.04
+            } else {
+                0.0
+            };
+            let sub_slope = if sub_on_ground { weight_n * sinf(env.terrain_slope_rad) } else { 0.0 };
+
+            // Coupled horizontal integration (thrust vs slope + aero/ground/water drag)
+            let fx_drive = total_thrust_n * dir_x - sub_slope * dir_x;
+            let fy_drive = total_thrust_n * dir_y - sub_slope * dir_y;
+            let mut vx_next = self.vx_m_s + (fx_drive / m) * sub_dt;
+            let mut vy_next = self.vy_m_s + (fy_drive / m) * sub_dt;
+            let v_mag = sqrtf(vx_next * vx_next + vy_next * vy_next);
+            let drag_dv = ((sub_aero_drag + sub_ground_drag) / m) * sub_dt;
+            if v_mag <= drag_dv {
+                vx_next = 0.0;
+                vy_next = 0.0;
+            } else if v_mag > 1e-6 {
+                let scale = (v_mag - drag_dv) / v_mag;
+                vx_next *= scale;
+                vy_next *= scale;
+            }
+            let h_damp = if sub_on_ground { expf(-0.45 * sub_dt) } else { expf(-0.08 * sub_dt) };
+            self.vx_m_s = clamp_finite(vx_next * h_damp, -250.0, 250.0);
+            self.vy_m_s = clamp_finite(vy_next * h_damp, -250.0, 250.0);
+            self.x_m += self.vx_m_s * sub_dt;
+            self.y_m += self.vy_m_s * sub_dt;
+
+            // Coupled vertical integration (hydrostatic waterline equilibrium + aerodynamic lift)
+            if sub_floating && sub_lift < weight_n {
+                let eq_submerged = clamp_finite(
+                    weight_n / (self.cache.displaced_water_mass_kg * GRAVITY_M_S2).max(1e-3),
+                    0.05,
+                    1.0,
+                );
+                let eq_z = (water_surface_z - eq_submerged * hull_height_m).max(env.terrain_elev_m);
+                self.z_m += (eq_z - self.z_m) * clamp_finite(0.4 * sub_dt, 0.05, 1.0);
+                self.vz_m_s = 0.0;
+            } else {
+                let prev_z = self.z_m;
+                let az = (sub_lift + sub_buoy - weight_n) / m;
+                let vz_damp = if sub_frac > 0.0 { expf(-1.2 * sub_dt) } else { expf(-0.35 * sub_dt) };
+                self.vz_m_s = clamp_finite((self.vz_m_s + az * sub_dt) * vz_damp, -80.0, 80.0);
+                self.z_m += self.vz_m_s * sub_dt;
+                if prev_z < water_surface_z && sub_buoy > 0.0 && self.z_m > water_surface_z {
+                    if sub_lift < weight_n {
+                        self.z_m = water_surface_z;
+                        if self.vz_m_s > 0.0 {
+                            self.vz_m_s = 0.0;
+                        }
+                    } else {
+                        // Winged craft lifting off water cannot inherit artificial submerged buoyancy cannon impulse
+                        let max_aero_vz = ((sub_lift - weight_n).max(0.0) / m) * sub_dt + 2.0;
+                        if self.vz_m_s > max_aero_vz {
+                            self.vz_m_s = max_aero_vz;
+                            self.z_m = water_surface_z + self.vz_m_s * sub_dt;
+                        }
+                    }
+                }
+                if self.z_m <= env.terrain_elev_m {
+                    self.z_m = env.terrain_elev_m;
+                    if self.vz_m_s < 0.0 {
+                        self.vz_m_s = 0.0;
+                    }
                 }
             }
+            last_lift_n = sub_lift;
+            last_aero_drag_n = sub_aero_drag;
+            last_buoy_n = sub_buoy;
+            last_floating = sub_floating;
         }
+
+        rep.lift_force_n = last_lift_n;
+        rep.drag_force_n = last_aero_drag_n;
+        rep.buoyant_force_n = last_buoy_n;
+        rep.is_floating = last_floating && self.z_m <= water_surface_z + 0.15;
         rep.is_airborne = self.z_m > water_surface_z + 0.25;
 
         rep
@@ -1058,5 +1094,34 @@ mod tests {
             }
         }
         assert!(lifted, "cambered wing at 22 m/s should climb above terrain (z={})", flyer.z_m);
+    }
+
+    #[test]
+    fn buoyant_assembly_stepped_at_10s_does_not_launch_airborne() {
+        let mut hull = StructuralAssembly::new(AssemblyId::new(9, 1), 0.0, 0.0, 10.0);
+        hull.add_node(AssemblyNode {
+            comp: MatterComp::from_pairs(&[(Element::C, 1200.0), (Element::O, 800.0)], 0.0, 0.1, BondPhase::MolecularOrg),
+            geom: PhysicalGeometry {
+                volume_m3: 0.4,
+                hollowness: 0.85,
+                porosity: 0.02,
+                ..Default::default()
+            },
+            temp_k: 293.15,
+            ..Default::default()
+        });
+        let env = AssemblyEnv {
+            terrain_elev_m: 10.0,
+            water_depth_m: 3.0,
+            ..Default::default()
+        };
+        for _ in 0..5 {
+            let _ = hull.step_si(&env, 10.0);
+            assert!(
+                hull.z_m <= env.terrain_elev_m + env.water_depth_m + 0.5,
+                "buoyant hull must settle at waterline, never fire to 800m (got z={})",
+                hull.z_m
+            );
+        }
     }
 }

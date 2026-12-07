@@ -59,9 +59,14 @@ pub fn format_repro_command(meta: &ArchiveMeta, years: u32, out_name: &str) -> S
             parts.push(flag.to_string());
         }
     }
+    let profile_arg = if meta.profile == unosim_core::ProfileKind::PersistentWorld {
+        " --profile persistent"
+    } else {
+        ""
+    };
     parts.push(format!(
-        "sweep --size {} --agents {} --years {} --seed {} --yearly --archive {}",
-        meta.grid_width, meta.initial_agents, years, meta.world_seed, out_name
+        "sweep{} --size {} --agents {} --years {} --seed {} --yearly --archive {}",
+        profile_arg, meta.grid_width, meta.initial_agents, years, meta.world_seed, out_name
     ));
     parts.join(" ")
 }
@@ -171,5 +176,9 @@ mod tests {
             .ablation_diffs
             .iter()
             .any(|(k, a, b)| k == "ablate_imitation" && !a && *b));
+        let mut p_meta = primary_idx.meta.clone();
+        p_meta.profile = unosim_core::ProfileKind::PersistentWorld;
+        let cmd = format_repro_command(&p_meta, 3, "p.sqlite");
+        assert!(cmd.contains("--profile persistent"), "persistent profile flag must appear in repro CLI: {cmd}");
     }
 }

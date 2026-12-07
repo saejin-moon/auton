@@ -108,6 +108,16 @@ impl TypedOption {
         }
     }
 
+    /// Number of distinct motor primitives in this option (`1` for echo-loops like `EmitSignal ×4`).
+    pub fn distinct_prim_count(&self) -> usize {
+        let len = (self.step_len as usize).min(MAX_OPTION_STEPS);
+        let mut mask = 0u32;
+        for s in &self.steps[..len] {
+            mask |= 1u32 << ((s.prim as u8) & 15);
+        }
+        mask.count_ones() as usize
+    }
+
     /// Execute up to `max_gas` steps, returning the next bounded motor primitives cleanly.
     pub fn next_motor(&self, cursor: usize) -> Option<OptionStep> {
         let limit = (self.step_len as usize).min(MAX_OPTION_STEPS).min(self.max_gas as usize);
@@ -163,20 +173,29 @@ pub fn imitate_observed_trace(
     if ablate_imitation || trace.is_empty() {
         return None;
     }
-    let len = trace.len().min(MAX_OPTION_STEPS);
     let mut steps = [OptionStep::default(); MAX_OPTION_STEPS];
-    for i in 0..len {
-        steps[i] = OptionStep {
-            prim: trace[i].prim,
-            param: trace[i].param,
+    let mut len = 0usize;
+    for tr in trace.iter().take(MAX_OPTION_STEPS) {
+        // Collapse consecutive identical non-Move echo loops (e.g. `EmitSignal ×4`)
+        // while preserving genuine multi-stage transitions (`Grasp -> ApplyForce -> Bind`).
+        if len > 0 && tr.prim != MotorPrim::Move && steps[len - 1].prim == tr.prim {
+            continue;
+        }
+        steps[len] = OptionStep {
+            prim: tr.prim,
+            param: tr.param,
             cond_expr_idx: u16::MAX, // Strictly unconditional — internal conditions cannot be seen!
         };
+        len += 1;
+    }
+    if len == 0 {
+        return None;
     }
     let candidate = TypedOption {
         occupied: true,
         compiled_macro: false,
         init_mask: trace[0].pre_ctx_hash,
-        term_mask: trace[len - 1].post_ctx_hash,
+        term_mask: trace[trace.len().min(MAX_OPTION_STEPS) - 1].post_ctx_hash,
         steps,
         step_len: len as u8,
         max_gas: len as u8,
@@ -235,5 +254,28 @@ mod tests {
         assert_eq!(learner[idx].steps[0].cond_expr_idx, u16::MAX);
         assert_eq!(learner[idx].steps[1].cond_expr_idx, u16::MAX);
         assert!(imitate_observed_trace(&mut learner, &trace, true).is_none());
+    }
+
+    #[test]
+    fn imitation_collapses_echo_loops_while_preserving_multi_stage_crafts() {
+        let spam = [
+            ObservedMotorTrace { pre_ctx_hash: 1, prim: MotorPrim::EmitSignal, param: 0, post_ctx_hash: 2 },
+            ObservedMotorTrace { pre_ctx_hash: 2, prim: MotorPrim::EmitSignal, param: 1, post_ctx_hash: 3 },
+            ObservedMotorTrace { pre_ctx_hash: 3, prim: MotorPrim::EmitSignal, param: 2, post_ctx_hash: 4 },
+            ObservedMotorTrace { pre_ctx_hash: 4, prim: MotorPrim::EmitSignal, param: 3, post_ctx_hash: 5 },
+        ];
+        let mut learner = [TypedOption::default(); OPTION_CAPACITY];
+        let idx = imitate_observed_trace(&mut learner, &spam, false).unwrap();
+        assert_eq!(learner[idx].step_len, 1, "consecutive EmitSignal echo loop must collapse to 1 step");
+        assert_eq!(learner[idx].distinct_prim_count(), 1);
+
+        let craft = [
+            ObservedMotorTrace { pre_ctx_hash: 1, prim: MotorPrim::Grasp, param: 0, post_ctx_hash: 2 },
+            ObservedMotorTrace { pre_ctx_hash: 2, prim: MotorPrim::ApplyForce, param: 1, post_ctx_hash: 3 },
+            ObservedMotorTrace { pre_ctx_hash: 3, prim: MotorPrim::Bind, param: 2, post_ctx_hash: 4 },
+        ];
+        let cidx = imitate_observed_trace(&mut learner, &craft, false).unwrap();
+        assert_eq!(learner[cidx].step_len, 3, "multi-stage craft trace must stay intact");
+        assert_eq!(learner[cidx].distinct_prim_count(), 3);
     }
 }

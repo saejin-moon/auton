@@ -4,7 +4,9 @@
 use crate::index::RunIndex;
 use crate::store::HydratedYear;
 use crate::svg::render_glyph_svg;
-use crate::translate::{motor_name, repro_label, translate_grammar_expr};
+use crate::translate::{
+    format_agent_handle, format_symbol_hex, motor_name, repro_label, translate_grammar_expr,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use unosim_core::math::sqrtf;
@@ -18,6 +20,12 @@ pub struct GraphNode {
     pub size: f32,
     pub detail: String,
     pub entity_url: Option<String>,
+    pub x: f32,
+    pub y: f32,
+    pub generation: u32,
+    pub symbol_bits: Option<u64>,
+    pub symbol_bits_hex: Option<String>,
+    pub is_multi_step: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,6 +34,7 @@ pub struct GraphEdge {
     pub target: String,
     pub kind: String,
     pub weight: f32,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,6 +62,8 @@ pub struct AgentNetworkPayload {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LexiconGlossaryItem {
+    pub symbol_bits: u64,
+    pub symbol_bits_hex: String,
     pub symbol_hex: String,
     pub glyph_svg: String,
     pub bearers: usize,
@@ -64,6 +75,7 @@ pub struct LexiconGlossaryItem {
 pub struct HabitTraditionItem {
     pub sequence: String,
     pub step_len: usize,
+    pub distinct_prims: usize,
     pub bearers: usize,
     pub total_uses: u32,
     pub mean_reward: f32,
@@ -115,17 +127,32 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
             .first()
             .cloned()
             .unwrap_or_else(|| "solitary".to_string());
+        let handle = format_agent_handle(a.id);
+        let gen_num = (a.id >> 32) as u32;
+        let thermo = if a.homeothermy >= 0.6 {
+            "warm"
+        } else if a.homeothermy <= 0.35 {
+            "cold"
+        } else {
+            "meso"
+        };
         nodes.push(GraphNode {
             id: format!("a:{}", a.id),
-            label: format!("#{}", a.id),
+            label: handle,
             kind: repro_label(a.repro_mode).to_string(),
             group,
-            size: (a.body_mass_kg / 20.0).clamp(2.5, 8.0),
+            size: (a.body_mass_kg / 20.0).clamp(3.0, 8.0),
             detail: format!(
-                "{:.1}kg endo={:.2} aff={:+.2} ({},{})",
-                a.body_mass_kg, a.homeothermy, a.affiliation_polarity, a.x, a.y
+                "{:.0}kg · {} · aff {:+.2} · ({},{})",
+                a.body_mass_kg, thermo, a.affiliation_polarity, a.x, a.y
             ),
-            entity_url: Some(format!("/partial/agent/{}?year={}", a.id, year)),
+            entity_url: Some(format!("/api/agent/{}?year={}", a.id, year)),
+            x: a.x as f32,
+            y: a.y as f32,
+            generation: gen_num,
+            symbol_bits: None,
+            symbol_bits_hex: None,
+            is_multi_step: false,
         });
     }
 
@@ -154,19 +181,23 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
                     let hi = u.max(v);
                     if tm.valence_ema > 0.05 || tm.attachment > 0.10 {
                         if seen_tom.insert((lo, hi, 1)) {
+                            let w = (tm.valence_ema.max(0.0) + tm.attachment).clamp(0.1, 2.0);
                             edges.push(GraphEdge {
                                 source: format!("a:{lo}"),
                                 target: format!("a:{hi}"),
                                 kind: "tom_positive".to_string(),
-                                weight: (tm.valence_ema.max(0.0) + tm.attachment).clamp(0.1, 2.0),
+                                weight: w,
+                                reason: format!("Trusted bond (+{:.2})", w),
                             });
                         }
                     } else if tm.fear > 0.15 && seen_tom.insert((lo, hi, 2)) {
+                        let w = tm.fear.clamp(0.1, 1.5);
                         edges.push(GraphEdge {
                             source: format!("a:{lo}"),
                             target: format!("a:{hi}"),
                             kind: "tom_fear".to_string(),
-                            weight: tm.fear.clamp(0.1, 1.5),
+                            weight: w,
+                            reason: format!("Fear / avoidance ({:.2})", w),
                         });
                     }
                 }
@@ -184,6 +215,7 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
                         target: format!("a:{}", a.id),
                         kind: "lineage".to_string(),
                         weight: 1.0,
+                        reason: "Parent -> Offspring".to_string(),
                     });
                 }
             }
@@ -194,6 +226,7 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
                         target: format!("a:{}", a.id),
                         kind: "lineage".to_string(),
                         weight: 1.0,
+                        reason: "Co-Parent -> Offspring".to_string(),
                     });
                 }
             }
@@ -217,11 +250,13 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
                 let lo = a.id.min(bid);
                 let hi = a.id.max(bid);
                 if seen_gen.insert((lo, hi)) {
+                    let pct = ((1.0 - d) * 100.0).clamp(0.0, 100.0);
                     edges.push(GraphEdge {
                         source: format!("a:{lo}"),
                         target: format!("a:{hi}"),
                         kind: "genetic_similarity".to_string(),
                         weight: (1.0 - d).clamp(0.2, 1.0),
+                        reason: format!("Genetic match ({pct:.0}%)"),
                     });
                 }
             }
@@ -235,6 +270,7 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
                             target: format!("a:{hi}"),
                             kind: "co_parent".to_string(),
                             weight: 1.0,
+                            reason: "Co-parents".to_string(),
                         });
                     }
                 }
@@ -266,6 +302,7 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
                     target: format!("a:{hi}"),
                     kind: "dialect".to_string(),
                     weight: (1.0 - d * 5.0).clamp(0.15, 1.0),
+                    reason: format!("Shared dialect (dist {:.2})", d),
                 });
             }
         }
@@ -314,8 +351,8 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
 
     // Aggregate shared Lexicon symbols and recurring TypedOption motor sequences
     let mut sym_bearers: BTreeMap<u64, (usize, String, BTreeSet<String>)> = BTreeMap::new();
-    // (step_len, bearers, slot_count, total_uses, sum_reward, communities)
-    let mut habit_map: BTreeMap<String, (usize, usize, usize, u32, f32, BTreeSet<String>)> =
+    // (step_len, distinct_prims, bearers, slot_count, total_uses, sum_reward, communities)
+    let mut habit_map: BTreeMap<String, (usize, usize, usize, usize, u32, f32, BTreeSet<String>)> =
         BTreeMap::new();
 
     for ch in &year_state.dynamic.chunks {
@@ -348,21 +385,24 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
                     continue;
                 }
                 let len = (o.step_len as usize).clamp(1, 8);
+                let distinct = o.distinct_prim_count();
                 let seq = o.steps[..len]
                     .iter()
                     .map(|s| motor_name(s.prim))
                     .collect::<Vec<_>>()
-                    .join(" → ");
-                let entry = habit_map.entry(seq).or_insert((len, 0, 0, 0, 0.0, BTreeSet::new()));
+                    .join(" -> ");
+                let entry = habit_map
+                    .entry(seq)
+                    .or_insert((len, distinct, 0, 0, 0, 0.0, BTreeSet::new()));
                 if seen_hab_agent.insert(o.steps[..len].iter().map(|s| s.prim as u8).collect::<Vec<_>>()) {
-                    entry.1 += 1;
+                    entry.2 += 1;
                 }
-                entry.2 += 1;
-                entry.3 = entry.3.saturating_add(o.uses as u32);
-                entry.4 += o.mean_reward;
+                entry.3 += 1;
+                entry.4 = entry.4.saturating_add(o.uses as u32);
+                entry.5 += o.mean_reward;
                 if let Some(cs) = comms {
                     for c in cs {
-                        entry.5.insert(c.clone());
+                        entry.6.insert(c.clone());
                     }
                 }
             }
@@ -376,11 +416,20 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
     sym_vec.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     sym_vec.truncate(40);
 
-    let mut hab_vec: Vec<(String, usize, usize, usize, u32, f32, BTreeSet<String>)> = habit_map
+    let mut hab_vec: Vec<(String, usize, usize, usize, usize, u32, f32, BTreeSet<String>)> = habit_map
         .into_iter()
-        .map(|(seq, (len, bearers, slots, uses, rsum, cs))| (seq, len, bearers, slots, uses, rsum, cs))
+        .map(|(seq, (len, dist, bearers, slots, uses, rsum, cs))| {
+            (seq, len, dist, bearers, slots, uses, rsum, cs)
+        })
         .collect();
-    hab_vec.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.4.cmp(&a.4)).then_with(|| a.0.cmp(&b.0)));
+    // Prioritize multi-stage traditions (`distinct_prims >= 2`), then bearers & total uses
+    hab_vec.sort_by(|a, b| {
+        (b.2 >= 2)
+            .cmp(&(a.2 >= 2))
+            .then_with(|| b.3.cmp(&a.3))
+            .then_with(|| b.5.cmp(&a.5))
+            .then_with(|| a.0.cmp(&b.0))
+    });
     hab_vec.truncate(30);
 
     let mut nodes = Vec::new();
@@ -392,25 +441,38 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
             label: format!("{} ({})", c.id, c.members.len()),
             kind: "community".to_string(),
             group: c.layer.key().to_string(),
-            size: (3.5 + (c.members.len() as f32) * 0.25).min(12.0),
+            size: (4.0 + (c.members.len() as f32) * 0.25).min(12.0),
             detail: format!("{} · {} members", c.layer.label(), c.members.len()),
-            entity_url: Some(format!("/partial/community/{}?year={}", c.id, year)),
+            entity_url: Some(format!("/api/community/{}?year={}", c.id, year)),
+            x: c.centroid.0,
+            y: c.centroid.1,
+            generation: 0,
+            symbol_bits: None,
+            symbol_bits_hex: None,
+            is_multi_step: false,
         });
     }
 
     let mut glossary = Vec::new();
     for (bits, bearers, tr, cs) in sym_vec {
-        let hex = format!("{:04X}", bits & 0xFFFF);
-        let nid = format!("s:{bits:016X}");
+        let hex = format_symbol_hex(bits);
+        let bits_hex = format!("{bits:016X}");
+        let nid = format!("s:{bits_hex}");
         if bearers >= 2 || clusters.is_empty() {
             nodes.push(GraphNode {
                 id: nid.clone(),
-                label: format!("◈{hex}"),
+                label: hex.clone(),
                 kind: "symbol".to_string(),
                 group: "lexicon".to_string(),
-                size: (2.5 + (bearers as f32) * 0.3).min(8.5),
+                size: (3.0 + (bearers as f32) * 0.3).min(8.5),
                 detail: format!("{} ({} bearers)", tr, bearers),
                 entity_url: None,
+                x: 0.0,
+                y: 0.0,
+                generation: 0,
+                symbol_bits: Some(bits),
+                symbol_bits_hex: Some(bits_hex.clone()),
+                is_multi_step: false,
             });
             for cid in &cs {
                 edges.push(GraphEdge {
@@ -418,10 +480,13 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
                     target: nid.clone(),
                     kind: "uses_symbol".to_string(),
                     weight: (bearers as f32).min(10.0),
+                    reason: format!("{cid} uses symbol {hex} ({bearers} bearers)"),
                 });
             }
         }
         glossary.push(LexiconGlossaryItem {
+            symbol_bits: bits,
+            symbol_bits_hex: bits_hex,
             symbol_hex: hex,
             glyph_svg: render_glyph_svg(bits, 26),
             bearers,
@@ -431,7 +496,9 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
     }
 
     let mut top_habits = Vec::new();
-    for (idx_h, (seq, step_len, bearers, slot_count, total_uses, rsum, cs)) in hab_vec.into_iter().enumerate() {
+    for (idx_h, (seq, step_len, distinct_prims, bearers, slot_count, total_uses, rsum, cs)) in
+        hab_vec.into_iter().enumerate()
+    {
         let mean_reward = if slot_count > 0 { rsum / slot_count as f32 } else { 0.0 };
         let nid = format!("h:{idx_h}");
         nodes.push(GraphNode {
@@ -439,9 +506,15 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
             label: seq.clone(),
             kind: "habit".to_string(),
             group: "tradition".to_string(),
-            size: (2.5 + (bearers as f32) * 0.35).min(9.0),
-            detail: format!("{} bearers · {} uses", bearers, total_uses),
+            size: (3.0 + (bearers as f32) * 0.35).min(9.0),
+            detail: format!("{} bearers · {} uses · avg {:+.2}", bearers, total_uses, mean_reward),
             entity_url: None,
+            x: 0.0,
+            y: 0.0,
+            generation: 0,
+            symbol_bits: None,
+            symbol_bits_hex: None,
+            is_multi_step: distinct_prims >= 2,
         });
         for cid in cs {
             edges.push(GraphEdge {
@@ -449,11 +522,13 @@ pub fn build_culture_network(index: &RunIndex, year_state: &HydratedYear, year: 
                 target: nid.clone(),
                 kind: "practices_habit".to_string(),
                 weight: (bearers as f32).min(10.0),
+                reason: format!("{cid} practices {seq} ({bearers} bearers)"),
             });
         }
         top_habits.push(HabitTraditionItem {
             sequence: seq,
             step_len,
+            distinct_prims,
             bearers,
             total_uses,
             mean_reward,
@@ -510,5 +585,11 @@ mod tests {
         idx.has_exact_lineage = true;
         let net_ex = build_agent_network(&idx, &hyd, 0);
         assert_eq!(net_ex.lineage_mode, "exact_provenance");
+
+        let cult = build_culture_network(&idx, &hyd, 0);
+        assert_eq!(cult.year, 0);
+        for g in &cult.glossary {
+            assert_eq!(g.symbol_bits_hex.len(), 16);
+        }
     }
 }

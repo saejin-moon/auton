@@ -316,18 +316,20 @@ pub fn generate_world(cfg: &WorldgenConfig) -> (DirtySparseGrid, WorldgenSummary
     let mut grid = DirtySparseGrid::new(cfg.width, cfg.height);
     let mut rng = DetRng::new(cfg.seed, 0, 0x5747_454E);
 
-    // Pick valley/basin centers partitioned across the map to guarantee 4-6 distinct basins
+    // Pick irregular tectonic plate/basin centers with radial & angular diversity
     let v_count = cfg.valley_count.clamp(2, 6) as usize;
     let mut valley_centers = Vec::with_capacity(v_count);
+    let base_rot = rng.next_f32() * std::f32::consts::TAU;
     for v in 0..v_count {
-        let angle = (v as f32) * std::f32::consts::TAU / (v_count as f32) + rng.next_f32() * 0.4;
-        let radius = 0.25 + 0.08 * rng.next_f32();
-        let vx = clamp_finite(0.5 + radius * cosf(angle), 0.18, 0.82);
-        let vy = clamp_finite(0.5 + radius * sinf(angle), 0.18, 0.82);
+        let angle = base_rot + (v as f32) * std::f32::consts::TAU / (v_count as f32)
+            + (rng.next_f32() - 0.5) * 0.95;
+        let radius = 0.16 + 0.22 * rng.next_f32();
+        let vx = clamp_finite(0.5 + radius * cosf(angle), 0.16, 0.84);
+        let vy = clamp_finite(0.5 + radius * sinf(angle), 0.16, 0.84);
         valley_centers.push((vx, vy));
     }
 
-    // Stage 1: Tectonic uplift u(x), ridge seams separating valleys, and bedrock lithology
+    // Stage 1: Domain-warped continental shelves, curved tectonic mountain arcs, and bedrock lithology
     let mut uplift = vec![0.0_f32; n];
     let mut elev = vec![0.0_f32; n];
     let mut litho = vec![Lithology::Sandstone; n];
@@ -340,12 +342,18 @@ pub fn generate_world(cfg: &WorldgenConfig) -> (DirtySparseGrid, WorldgenSummary
             let nx = (x as f32) / (w as f32);
             let idx = y * w + x;
 
-            // Find closest and 2nd-closest valley center -> Voronoi ridge boundaries!
+            // 2-stage smooth domain warping eliminates straight Voronoi edges & square borders!
+            let warp1_x = fbm_2d(cfg.seed ^ 0x51A7_1001, nx * 2.4, ny * 2.4, 3) - 0.5;
+            let warp1_y = fbm_2d(cfg.seed ^ 0x51A7_2002, nx * 2.4 + 7.3, ny * 2.4 - 4.1, 3) - 0.5;
+            let wx = nx + 0.18 * warp1_x;
+            let wy = ny + 0.18 * warp1_y;
+
+            // Warped plate/basin Voronoi sutures -> curved mountain belts & distinct mineral basins
             let mut d1 = f32::INFINITY;
             let mut d2 = f32::INFINITY;
             let mut best_v = 0usize;
             for (v, &(vx, vy)) in valley_centers.iter().enumerate() {
-                let d = sqrtf((nx - vx) * (nx - vx) + (ny - vy) * (ny - vy));
+                let d = sqrtf((wx - vx) * (wx - vx) + (wy - vy) * (wy - vy));
                 if d < d1 {
                     d2 = d1;
                     d1 = d;
@@ -356,45 +364,77 @@ pub fn generate_world(cfg: &WorldgenConfig) -> (DirtySparseGrid, WorldgenSummary
             }
             basin_id[idx] = best_v as u8;
 
-            // Ridge suture between adjacent valleys (carved into passes unless --ablate-passes)
+            // Ridged multifractal modulation turns plate sutures into organic curved mountain ranges
             let border_dist = (d2 - d1).max(0.0);
-            let r_lin = 1.0 - (border_dist / 0.14).min(1.0);
-            let ridge = r_lin * r_lin;
+            let suture = (1.0 - (border_dist / 0.16).min(1.0)).powi(2);
+            let r_n1 = fbm_2d(cfg.seed ^ 0x91D6_E001, wx * 5.2, wy * 5.2, 4);
+            let r_n2 = fbm_2d(cfg.seed ^ 0x91D6_E002, wx * 11.5, wy * 11.5, 3);
+            let ridged = (1.0 - (2.0 * r_n1 - 1.0).abs()).powi(2) * 0.72
+                + (1.0 - (2.0 * r_n2 - 1.0).abs()) * 0.28;
+            let ridge = suture * (0.30 + 0.85 * ridged);
             let pass_carve = if cfg.seal_passes {
                 0.0
             } else {
-                0.55 * fbm_2d(cfg.seed ^ 0xA11CE, nx * 8.0, ny * 8.0, 2)
+                0.42 * fbm_2d(cfg.seed ^ 0xA11CE, wx * 7.0, wy * 7.0, 2)
             };
 
-            let edge_dist = nx.min(1.0 - nx).min(ny).min(1.0 - ny);
-            let coast_drop = if edge_dist < 0.06 {
-                (0.06 - edge_dist) / 0.06
+            // Organic continental & archipelago mask (irregular bays, peninsulas, coastal shelves)
+            let dx_c = (nx - 0.5) * 2.0;
+            let dy_c = (ny - 0.5) * 2.0;
+            let radial = sqrtf(dx_c * dx_c + dy_c * dy_c);
+            let coast_fbm = fbm_2d(cfg.seed ^ 0xC0A5_7123, wx * 2.8, wy * 2.8, 5);
+            let island_fbm = fbm_2d(cfg.seed ^ 0x151A_AD99, nx * 6.0, ny * 6.0, 3);
+            // Smooth edge apron only in the outermost 4% so map borders stay oceanic for drainage
+            let edge_d = nx.min(1.0 - nx).min(ny).min(1.0 - ny);
+            let border_taper = if edge_d < 0.04 {
+                ((0.04 - edge_d) / 0.04).powi(2)
             } else {
                 0.0
             };
+            // Positive = continent/island interior, negative = continental shelf / deep ocean
+            let continent_raw = (coast_fbm * 1.15 + 0.26 * island_fbm - 0.16)
+                - 0.52 * (radial * radial)
+                - 0.90 * border_taper;
 
-            let macro_noise = fbm_2d(cfg.seed, nx * 5.0, ny * 5.0, 4);
-            let litho_field = fbm_2d(cfg.seed ^ 0x7170_C0DE, nx * 3.5, ny * 3.5, 3);
-            let fault_band = (1.0 - ((nx * 1.4 - ny * 0.9 - 0.15).abs() * 6.0).min(1.0)).powi(2);
-            fault_arc[idx] = (ridge * 0.6 + fault_band * 0.6).min(1.0);
+            let macro_noise = fbm_2d(cfg.seed, wx * 4.5, wy * 4.5, 4);
+            let detail_noise = fbm_2d(cfg.seed ^ 0xD37A_1100, nx * 14.0, ny * 14.0, 3);
+            let litho_field = fbm_2d(cfg.seed ^ 0x7170_C0DE, wx * 3.5, wy * 3.5, 3);
+            let fault_band = (1.0 - ((wx * 1.3 - wy * 0.9 - 0.12).abs() * 5.0).min(1.0)).powi(2);
+            fault_arc[idx] = (suture * 0.65 + fault_band * 0.55).min(1.0);
 
-            let u_val = (0.18 + 1.45 * (ridge - pass_carve).max(0.0) + 0.45 * macro_noise
-                - 1.3 * coast_drop)
-                .max(0.0);
+            let land_factor = clamp_finite((continent_raw + 0.04) * 3.2, 0.0, 1.0);
+            let u_val = if continent_raw > 0.0 {
+                (0.10
+                    + 1.35 * (ridge - pass_carve).max(0.0) * (0.35 + 0.65 * land_factor)
+                    + 0.34 * macro_noise * land_factor)
+                    .max(0.0)
+            } else {
+                0.0
+            };
             uplift[idx] = u_val;
-            elev[idx] = (120.0 * u_val + 40.0 * macro_noise - 45.0 * coast_drop).max(-10.0);
 
-            litho[idx] = if ridge > 0.45 || fault_band > 0.55 {
-                if macro_noise > 0.55 {
+            let raw_elev = if continent_raw > 0.0 {
+                // Land: smooth coastal lowlands -> rolling hills -> curved alpine mountain ranges
+                let base_land = continent_raw * 115.0 + 34.0 * macro_noise + 14.0 * (detail_noise - 0.5);
+                let mountain = 155.0 * (ridge - pass_carve * 0.85).max(0.0) * (0.40 + 0.60 * land_factor);
+                (base_land + mountain).max(0.5)
+            } else {
+                // Ocean bathymetry: coastal shallows (-0.5m..-10m) -> shelf -> deep ocean (-48m)
+                clamp_finite(continent_raw * 95.0 - 4.0 * detail_noise, -48.0, -0.5)
+            };
+            elev[idx] = raw_elev;
+
+            litho[idx] = if ridge > 0.32 || fault_band > 0.55 {
+                if macro_noise > 0.52 {
                     Lithology::Granite
                 } else {
                     Lithology::Metamorphic
                 }
-            } else if macro_noise > 0.62 {
+            } else if macro_noise > 0.60 {
                 Lithology::Basalt
-            } else if d1 < 0.14 {
+            } else if d1 < 0.16 {
                 Lithology::Shale
-            } else if litho_field > 0.50 {
+            } else if litho_field > 0.48 {
                 Lithology::Limestone
             } else {
                 Lithology::Sandstone
@@ -463,22 +503,32 @@ pub fn generate_world(cfg: &WorldgenConfig) -> (DirtySparseGrid, WorldgenSummary
     priority_flood_fill(&mut elev, w, h);
     compute_flow_and_area(&elev, w, h, &mut receivers, &mut area, &mut order);
 
-    // Stage 3: Orographic Moisture Advection (configurable prevailing wind direction) & Hydrology
+    // Stage 3: Scale-Invariant Orographic Moisture Advection (ocean evaporation + land rainout + leeward rain shadow)
     let mut precip = vec![0.0_f32; n];
+    let inv_w = 1.0 / (w.max(64) as f32);
     for y in 0..h {
-        let mut air_moisture = 1.0_f32;
+        let mut air_moisture = 0.95_f32;
         let start_x = if cfg.climate.wind_from_east { w - 1 } else { 0 };
         let mut prev_z = elev[y * w + start_x].max(0.0);
         for step in 0..w {
             let x = if cfg.climate.wind_from_east { w - 1 - step } else { step };
             let idx = y * w + x;
-            let z = elev[idx].max(0.0);
-            let dz = (z - prev_z).max(0.0);
-            let orographic_rain = (0.18 + 0.025 * dz) * air_moisture;
-            let rain = clamp_finite(orographic_rain, 0.05, 1.0);
-            precip[idx] = rain;
-            air_moisture = clamp_finite(air_moisture - 0.045 * rain + 0.008 * (1.0 - air_moisture), 0.12, 1.0);
-            prev_z = z;
+            let raw_z = elev[idx];
+            if raw_z <= 0.0 {
+                // Ocean recharges marine air humidity (scale-invariant physical evaporation)
+                precip[idx] = clamp_finite(0.32 * air_moisture, 0.12, 0.65);
+                air_moisture = clamp_finite(air_moisture + 3.2 * inv_w * (1.0 - air_moisture) + 0.5 * inv_w, 0.25, 1.0);
+                prev_z = 0.0;
+            } else {
+                let dz = (raw_z - prev_z).max(0.0);
+                let orographic_rain = (0.58 + 0.018 * dz) * air_moisture;
+                let rain = clamp_finite(orographic_rain, 0.12, 1.0);
+                precip[idx] = rain;
+                // Scale-invariant rainout across continent width so 256/512/1024 maps have lush windward
+                // plains & forests AND genuine leeward rain shadows without turning 90% of the map into desert!
+                air_moisture = clamp_finite(air_moisture - (1.85 * inv_w) * rain - 0.0018 * dz, 0.22, 1.0);
+                prev_z = raw_z;
+            }
         }
     }
 
@@ -917,5 +967,50 @@ mod tests {
             }
         }
         assert_eq!(el_mask.count_ones(), 24, "all 24 periodic elements must be represented in crustal strata");
+    }
+
+    #[test]
+    fn worldgen_produces_organic_coastlines_without_square_frame() {
+        let cfg = WorldgenConfig {
+            width: 128,
+            height: 128,
+            seed: 42,
+            valley_count: 4,
+            seal_passes: false,
+            climate: ClimateConfig::default(),
+        };
+        let (grid, _) = generate_world(&cfg);
+        let w = grid.width as usize;
+        let h = grid.height as usize;
+        let mut ocean_tiles = 0usize;
+        let mut first_land_xs = Vec::new();
+        for y in (h / 5)..(4 * h / 5) {
+            for x in 0..w {
+                if grid.base[y * w + x].elevation_m > 0.0 {
+                    first_land_xs.push(x as f32);
+                    break;
+                }
+            }
+        }
+        for t in &grid.base {
+            if t.elevation_m <= 0.0 {
+                ocean_tiles += 1;
+            }
+        }
+        let ocean_frac = (ocean_tiles as f32) / ((w * h) as f32);
+        assert!(
+            (0.15..=0.72).contains(&ocean_frac),
+            "organic continent should have realistic ocean fraction (got {ocean_frac:.2})"
+        );
+        assert!(first_land_xs.len() > 20, "must have substantial landmass across rows");
+        let mean_x = first_land_xs.iter().sum::<f32>() / (first_land_xs.len() as f32);
+        let std_x = sqrtf(
+            first_land_xs.iter().map(|&x| (x - mean_x) * (x - mean_x)).sum::<f32>()
+                / (first_land_xs.len() as f32),
+        );
+        assert!(
+            std_x > 4.0,
+            "west coastline must wind organically instead of forming a straight square edge (std_x={std_x:.2})"
+        );
     }
 }

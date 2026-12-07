@@ -347,6 +347,16 @@ impl WorldArchive {
         tx.commit()
     }
 
+    /// Flush and truncate the WAL journal and switch to DELETE journal mode so a finished
+    /// archive leaves a strictly self-contained single `.sqlite` file on disk (zero `-wal`/`-shm` sidecars).
+    pub fn finalize(self) -> rusqlite::Result<()> {
+        self.conn.execute_batch(
+            "PRAGMA wal_checkpoint(TRUNCATE);
+             PRAGMA journal_mode=DELETE;",
+        )?;
+        Ok(())
+    }
+
     pub fn read_meta(&self) -> rusqlite::Result<ArchiveMeta> {
         let mut stmt = self.conn.prepare("SELECT key, value FROM world_meta")?;
         let mut map = BTreeMap::<String, String>::new();
@@ -579,6 +589,14 @@ mod tests {
         assert_eq!(arch.read_summaries().expect("summaries").len(), 2);
         assert!(arch.read_peaks().expect("peaks").contains_key(&1));
         assert!(!arch.read_keyframe_blob(1).expect("blob").is_empty());
+        assert!(
+            !std::path::Path::new(&format!("{}-wal", path.display())).exists(),
+            "finalized archive must not leave -wal sidecar"
+        );
+        assert!(
+            !std::path::Path::new(&format!("{}-shm", path.display())).exists(),
+            "finalized archive must not leave -shm sidecar"
+        );
         let _ = std::fs::remove_file(&path);
     }
 

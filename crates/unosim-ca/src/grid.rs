@@ -268,8 +268,8 @@ impl DirtySparseGrid {
                     chunk.tiles[li].water_depth_m = if b.river_discharge > 25.0 { 0.4 } else { 0.0 };
                     chunk.tiles[li].surface_roughness = base_biome_roughness(b.biome_id);
                     chunk.tiles[li].flora_kcal =
-                        if b.elevation_m > 0.0 && b.elevation_m < 180.0 {
-                            clamp_finite(b.soil_npk * b.surface_moisture * 2400.0, 0.0, 2400.0)
+                        if b.elevation_m > 0.0 && b.elevation_m < 195.0 {
+                            clamp_finite(b.soil_npk * b.surface_moisture * 4800.0, 0.0, 5500.0)
                         } else {
                             0.0
                         };
@@ -778,13 +778,13 @@ impl DirtySparseGrid {
                         let eff_elev = b.elevation_m + t.elevation_delta_m;
                         let eff_moist = clamp_finite(b.surface_moisture + t.moisture_delta, 0.0, 1.25);
                         let eff_npk = clamp_finite(b.soil_npk + (t.detritus_mass * 0.08).min(0.25), 0.0, 1.3);
-                        let cap = if eff_elev > 0.0 && eff_elev < 180.0 && t.water_depth_m < 0.8 {
-                            clamp_finite(eff_npk * eff_moist * 2400.0, 0.0, 3000.0)
+                        let cap = if eff_elev > 0.0 && eff_elev < 195.0 && t.water_depth_m < 0.8 {
+                            clamp_finite(eff_npk * eff_moist * 4800.0, 0.0, 5500.0)
                         } else {
                             0.0
                         };
                         if t.flora_kcal < cap {
-                            t.flora_kcal = (t.flora_kcal + cap * 0.12).min(cap);
+                            t.flora_kcal = (t.flora_kcal + cap * 0.22).min(cap);
                         }
                         if t.detritus_mass > 0.001 {
                             t.detritus_mass *= 0.92;

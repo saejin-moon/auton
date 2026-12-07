@@ -24,7 +24,7 @@ pub use server::{build_router, serve};
 pub use store::{HydratedYear, RunSlot, WorldStore};
 pub use svg::{render_assembly_svg, render_glyph_svg};
 pub use translate::{
-    ChronicleEntry, TranslatedBlock, TranslationMode, synthesize_chronicle, translate_agent,
-    translate_assembly, translate_community, translate_grammar_expr, translate_option,
-    translate_tile,
+    ChronicleEntry, TranslatedBlock, TranslationMode, format_agent_handle, format_symbol_hex,
+    synthesize_chronicle, translate_agent, translate_assembly, translate_community,
+    translate_grammar_expr, translate_option, translate_tile,
 };

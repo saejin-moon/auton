@@ -67,6 +67,90 @@ pub struct ChronicleEntry {
     pub text: TranslatedBlock,
 }
 
+/// Human-readable short handle decoding packed `AgentId` (`(generation << 32) | index`).
+pub fn format_agent_handle(id: u64) -> String {
+    let gen_num = (id >> 32) as u32;
+    let slot = (id & 0xFFFF_FFFF) as u32;
+    format!("G{gen_num}-{slot}")
+}
+
+/// Fold all 64 bits of a `Lexicon` symbol waveform into an 8-hex unique identifier (prevents low-16 collisions).
+pub fn format_symbol_hex(bits: u64) -> String {
+    let folded = ((bits >> 32) ^ bits) as u32;
+    format!("{folded:08X}")
+}
+
+fn compass_dir(dx: f32, dy: f32) -> &'static str {
+    let ax = dx.abs();
+    let ay = dy.abs();
+    if ax < 2.0 && ay < 2.0 {
+        return "in place";
+    }
+    let ns = if dy < -2.0 {
+        "north"
+    } else if dy > 2.0 {
+        "south"
+    } else {
+        ""
+    };
+    let ew = if dx > 2.0 {
+        "east"
+    } else if dx < -2.0 {
+        "west"
+    } else {
+        ""
+    };
+    match (ns, ew) {
+        ("north", "east") => "northeast",
+        ("north", "west") => "northwest",
+        ("south", "east") => "southeast",
+        ("south", "west") => "southwest",
+        ("north", "") => "north",
+        ("south", "") => "south",
+        ("", "east") => "east",
+        ("", "west") => "west",
+        _ => "nearby",
+    }
+}
+
+fn thermo_plain(h: f32) -> &'static str {
+    if h >= 0.65 {
+        "warm-blooded"
+    } else if h <= 0.32 {
+        "cold-blooded"
+    } else {
+        "partially warm-blooded"
+    }
+}
+
+fn size_plain(mass_kg: f32) -> &'static str {
+    if mass_kg < 32.0 {
+        "small"
+    } else if mass_kg > 82.0 {
+        "heavy"
+    } else {
+        "mid-sized"
+    }
+}
+
+fn social_noun(aff: f32, plural: bool) -> &'static str {
+    if plural {
+        if aff >= 0.25 {
+            "close-knit companions"
+        } else if aff <= -0.20 {
+            "wary loners"
+        } else {
+            "loosely tolerant neighbors"
+        }
+    } else if aff >= 0.25 {
+        "contact-seeking"
+    } else if aff <= -0.20 {
+        "solitary, cautious"
+    } else {
+        "socially neutral"
+    }
+}
+
 pub fn biome_name(id: u8) -> &'static str {
     match id {
         0 => "Pelagic Ocean",
@@ -338,6 +422,7 @@ pub fn translate_agent(
     communities: &[String],
 ) -> TranslatedBlock {
     let g = &cold.genome;
+    let handle = format_agent_handle(hot.id.as_u64());
     let age_y = (hot.age_ticks as f32) / (TICKS_PER_YEAR as f32);
     let thermo = if g.thermoregulation_homeothermy() >= 0.60 {
         "endotherm"
@@ -346,52 +431,89 @@ pub fn translate_agent(
     } else {
         "mesotherm"
     };
-    let sociality = if g.affiliation_polarity() >= 0.20 {
-        "contact-seeking"
-    } else if g.affiliation_polarity() <= -0.15 {
-        "solitary/territorial"
-    } else {
-        "socially neutral"
-    };
     let carried = held
         .map(|(c, _, tk)| format!("carrying {}", describe_matter(c, *tk)))
-        .unwrap_or_else(|| "empty-limbed".to_string());
+        .unwrap_or_else(|| "carrying nothing".to_string());
     let comm_str = if communities.is_empty() {
-        "unclustered (solitary)".to_string()
+        "roaming on its own".to_string()
     } else {
-        communities.join(", ")
+        format!("part of {}", communities.join(", "))
     };
     let top_opt = cold
         .options
         .iter()
         .filter(|o| o.occupied)
-        .max_by_key(|o| o.uses)
+        .max_by_key(|o| (o.distinct_prim_count(), o.uses))
         .map(translate_option)
-        .unwrap_or_else(|| "no recurring routines yet".to_string());
-    let bonds = cold.tom_models.iter().filter(|m| m.occupied).count();
+        .unwrap_or_else(|| "still improvising basic survival moves".to_string());
+    let warm_bonds = cold
+        .tom_models
+        .iter()
+        .filter(|m| m.occupied && (m.valence_ema > 0.05 || m.attachment > 0.1))
+        .count();
+    let fear_bonds = cold
+        .tom_models
+        .iter()
+        .filter(|m| m.occupied && m.fear > 0.15)
+        .count();
     let lex_n = cold.lexicon.iter().filter(|l| l.occupied).count();
+    let cap_kcal = g.energy_capacity_kcal().max(1.0);
+    let vitality = if hot.tissue_integrity < 0.45 || hot.energy_kcal < cap_kcal * 0.25 {
+        "weakened and hungry"
+    } else if hot.pathogen_load > 0.15 {
+        "fighting off an infection"
+    } else if hot.energy_kcal > cap_kcal * 0.70 && hot.tissue_integrity > 0.80 {
+        "well-fed and thriving"
+    } else {
+        "holding steady"
+    };
+    let travel_clause = if path.len() >= 2 {
+        let first = path.first().unwrap();
+        let last = path.last().unwrap();
+        let dx = last.1 as f32 - first.1 as f32;
+        let dy = last.2 as f32 - first.2 as f32;
+        let dist = unosim_core::math::sqrtf(dx * dx + dy * dy);
+        if dist >= 3.0 {
+            format!(
+                " Over {} tracked years it ranged {:.0} tiles {}.",
+                path.len(),
+                dist,
+                compass_dir(dx, dy)
+            )
+        } else {
+            format!(" It has stayed near the same ground for {} years.", path.len())
+        }
+    } else {
+        String::new()
+    };
 
     let narrative = format!(
-        "In Year {}, organism #{} ({:.1} yrs old, {:.1} kg {} {} {}) stands at ({}, {}), {}. It belongs to [{}], tracks {} peer bond{}, carries {} lexicon symbol{}, and most frequently repeats: {}.",
+        "In Year {}, {} is a {:.1}-year-old {}, {} {} forager (~{:.0} kg, {}), {} at ({}, {}) — {}. It is {}, remembers {} trusted peer{} and {} feared peer{}, knows {} learned signal{}, and favors [{}].{}",
         year,
-        hot.id.as_u64(),
+        handle,
         age_y,
-        g.body_mass_kg(),
-        sociality,
+        size_plain(g.body_mass_kg()),
+        thermo_plain(g.thermoregulation_homeothermy()),
         loco_label(g.locomotion_mode()),
-        thermo,
+        g.body_mass_kg(),
+        social_noun(g.affiliation_polarity(), false),
+        vitality,
         hot.x,
         hot.y,
         carried,
         comm_str,
-        bonds,
-        if bonds == 1 { "" } else { "s" },
+        warm_bonds,
+        if warm_bonds == 1 { "" } else { "s" },
+        fear_bonds,
+        if fear_bonds == 1 { "" } else { "s" },
         lex_n,
         if lex_n == 1 { "" } else { "s" },
         top_opt,
+        travel_clause,
     );
     let field_journal = format!(
-        "#{} · {:.1} kg {} ({}, {}, pref {:.1}°C, endo {:.2}, aff {:+.2}, {} signaling) · age {:.1}y · pos ({},{}) · {} · communities: {} · path points: {}",
+        "{} (#{}) · {:.1} kg {} ({}, {}, pref {:.1}°C, endo {:.2}, aff {:+.2}, {} signaling) · age {:.1}y · pos ({},{}) · {} · {} · path pts: {}",
+        handle,
         hot.id.as_u64(),
         g.body_mass_kg(),
         thermo,
@@ -449,32 +571,58 @@ pub fn translate_tile(
     let water = dyn_tile
         .map(|d| d.water_depth_m)
         .unwrap_or(if base.river_discharge > 25.0 { 0.4 } else { 0.0 });
-    let flora = dyn_tile
-        .map(|d| d.flora_kcal)
-        .unwrap_or((base.soil_npk * base.surface_moisture * 2400.0).clamp(0.0, 2400.0));
+    let flora = dyn_tile.map(|d| d.flora_kcal).unwrap_or_else(|| {
+        if base.elevation_m > 0.0 && base.elevation_m < 195.0 {
+            (base.soil_npk * base.surface_moisture * 4800.0).clamp(0.0, 5500.0)
+        } else {
+            0.0
+        }
+    });
     let wall = dyn_tile.map(|d| d.solid_wall_height).unwrap_or(0.0);
     let roof = dyn_tile.map(|d| d.roof_occlusion).unwrap_or(0.0);
     let path = dyn_tile.map(|d| d.pathogen_load).unwrap_or(0.0);
     let scent = dyn_tile.map(|d| d.scent_intensity).unwrap_or(0.0);
     let top_strata = stratum_name(base.strata_layers[0]);
 
+    let flora_desc = if eff_elev <= 0.0 {
+        "open ocean water"
+    } else if flora > 1200.0 {
+        "thick edible growth"
+    } else if flora > 400.0 {
+        "patchy forage"
+    } else if flora > 60.0 {
+        "sparse scrub"
+    } else {
+        "bare ground"
+    };
+    let mut signs = Vec::new();
+    if wall > 0.25 || roof > 0.15 {
+        signs.push(format!("constructed cover ({:.1} m walls, {:.0}% roof)", wall, roof * 100.0));
+    }
+    if mark_count > 0 {
+        signs.push(format!("{} scratched mark{}", mark_count, if mark_count == 1 { "" } else { "s" }));
+    }
+    if item_count > 0 {
+        signs.push(format!("{} loose item{}", item_count, if item_count == 1 { "" } else { "s" }));
+    }
+    if path > 0.12 {
+        signs.push("lingering disease traces".to_string());
+    }
+    let sign_clause = if signs.is_empty() {
+        "No obvious traces of construction or manipulation lie on the surface.".to_string()
+    } else {
+        format!("On the ground: {}.", signs.join(", "))
+    };
     let narrative = format!(
-        "Tile ({}, {}) lies in {} (basin {}) at {:.1} m elevation over {}, currently at {:.1}°C with {:.0} kcal of flora and {:.2} m of surface water. Surface features include {:.1} m wall height, {:.0}% shelter cover, {} weathered mark{}, and {} loose item{}.",
+        "At ({}, {}), {} sits at {:.0} m elevation over {} ({:.1}°C, {}). {}",
         x,
         y,
         biome_name(base.biome_id),
-        base.basin_id,
         eff_elev,
         top_strata,
         temp,
-        flora,
-        water,
-        wall,
-        roof * 100.0,
-        mark_count,
-        if mark_count == 1 { "" } else { "s" },
-        item_count,
-        if item_count == 1 { "" } else { "s" },
+        flora_desc,
+        sign_clause,
     );
     let field_journal = format!(
         "({},{}) · {} · elev {:.1}m · T {:.1}C · H2O {:.2}m · flora {:.0}kcal · wall {:.1}m · roof {:.0}% · pathogen {:.3} · scent {:.2} · top stratum: {}",
@@ -512,28 +660,54 @@ pub fn translate_tile(
 
 pub fn translate_community(c: &CommunityCluster, path: &[(u32, f32, f32, usize)]) -> TranslatedBlock {
     let active_years = path.len();
-    let drift_str = if path.len() >= 2 {
+    let bond_desc = match c.layer {
+        crate::cluster::CommunityLayer::Social => "bound together by mutual trust and repeated contact",
+        crate::cluster::CommunityLayer::Dialect => "linked by a shared regional signaling dialect",
+        crate::cluster::CommunityLayer::Spatial => "sharing the same home range",
+    };
+    let movement_story = if path.len() >= 2 {
         let first = path.first().unwrap();
         let last = path.last().unwrap();
         let dx = last.1 - first.1;
         let dy = last.2 - first.2;
         let dist = unosim_core::math::sqrtf(dx * dx + dy * dy);
-        format!("shifted {:.0} tiles across {} tracked years", dist, active_years)
+        let size_change = if last.3 > first.3 {
+            format!("growing from {} to {}", first.3, last.3)
+        } else if last.3 < first.3 {
+            format!("dwindling from {} to {}", first.3, last.3)
+        } else {
+            format!("holding steady at {} members", last.3)
+        };
+        if dist >= 4.0 {
+            format!(
+                "Over {} tracked years they have drifted {:.0} tiles {}, {}.",
+                active_years,
+                dist,
+                compass_dir(dx, dy),
+                size_change
+            )
+        } else {
+            format!(
+                "They have remained anchored near the same range for {} years, {}.",
+                active_years, size_change
+            )
+        }
     } else {
-        "observed in 1 snapshot year so far".to_string()
+        "This grouping first appeared in the current snapshot year.".to_string()
     };
     let narrative = format!(
-        "{} {} comprises {} organisms centered near ({:.0}, {:.0}) in Year {}. Members average {:.1} kg with homeothermy {:.2} and affiliation polarity {:+.2}, and the group has {}.",
-        c.layer.label(),
+        "{} is a gathering of {} {}, {} {} (~{:.0} kg), {} around ({:.0}, {:.0}) in Year {}. {}",
         c.id,
         c.members.len(),
+        size_plain(c.mean_mass_kg),
+        thermo_plain(c.mean_homeothermy),
+        social_noun(c.mean_affiliation, true),
+        c.mean_mass_kg,
+        bond_desc,
         c.centroid.0,
         c.centroid.1,
         c.year,
-        c.mean_mass_kg,
-        c.mean_homeothermy,
-        c.mean_affiliation,
-        drift_str,
+        movement_story,
     );
     let field_journal = format!(
         "{} ({}) · {} members · centroid ({:.1},{:.1}) · mass {:.1}kg · endo {:.2} · aff {:+.2} · repro A:{}/H:{}/M:{}/B:{}",
@@ -579,19 +753,35 @@ pub fn translate_assembly(asm: &StructuralAssembly) -> TranslatedBlock {
         .iter()
         .filter(|n| n.cavity_fluid.total_grams() > 1.0)
         .count();
+    let mut traits = Vec::new();
+    if hollow_n > 0 {
+        traits.push(if fluid_n > 0 {
+            format!("{} hollow vessel{} holding stored fluid", hollow_n, if hollow_n == 1 { "" } else { "s" })
+        } else {
+            format!("{} empty hollow cavity node{}", hollow_n, if hollow_n == 1 { "" } else { "s" })
+        });
+    }
+    if max_t > 75.0 {
+        traits.push(format!("glowing hot at {:.0}°C", max_t));
+    }
+    if asm.cache.has_axle {
+        traits.push("a rotating axle".to_string());
+    }
+    if asm.cache.open_circuit_emf_v > 0.05 {
+        traits.push(format!("{:.2} V electrical potential", asm.cache.open_circuit_emf_v));
+    }
+    let extra = if traits.is_empty() {
+        "a simple bound physical cluster".to_string()
+    } else {
+        format!("featuring {}", traits.join(", "))
+    };
     let narrative = format!(
-        "Physical assembly #{} combines {} bound matter node{} ({:.2} kg total) at ({:.0} m, {:.0} m), with peak temperature {:.1}°C, {} hollow vessel node{} ({} holding fluid), and open-circuit EMF {:.2} V.",
+        "Assembly #{} binds {} piece{} of shaped matter ({:.2} kg total) — {}.",
         asm.id.as_u64(),
         asm.nodes.len(),
         if asm.nodes.len() == 1 { "" } else { "s" },
         asm.cache.total_mass_kg,
-        asm.x_m,
-        asm.y_m,
-        max_t,
-        hollow_n,
-        if hollow_n == 1 { "" } else { "s" },
-        fluid_n,
-        asm.cache.open_circuit_emf_v,
+        extra,
     );
     let field_journal = format!(
         "Assembly #{} · {} nodes / {} joints · {:.2} kg · maxT {:.1}C · EMF {:.2}V · I {:.2}A · omega {:.2} rad/s · wing {:.2}m²",
@@ -900,7 +1090,23 @@ mod tests {
 
     #[test]
     fn translations_enforce_debiased_neutral_copy_and_grammar_depth_guard() {
-        let banned = ["Kingdom", "Empire", "Tribe", "Citizen", "Law", "Religion"];
+        let banned = [
+            "kingdom",
+            "empire",
+            "tribe",
+            "citizen",
+            "law",
+            "religion",
+            "money",
+            "gold standard",
+            "marriage",
+            "nuclear family",
+            "empty-handed",
+            "even-tempered",
+            "feared rival",
+            "built shelter",
+            "settlement or craft",
+        ];
         let mut pool = [ExprNode::Empty; 256];
         pool[1] = ExprNode::Cause { cause: 1, effect: 1 };
         let expr_str = translate_grammar_expr(&pool, 1, 0);
@@ -908,9 +1114,67 @@ mod tests {
         let opt = TypedOption::single(MotorPrim::Bind, 2, 0x05);
         let opt_str = translate_option(&opt);
         assert!(opt_str.contains("Bind"));
-        for word in banned {
-            assert!(!opt_str.contains(word));
-            assert!(!expr_str.contains(word));
+
+        let base = BaseTileStrata {
+            elevation_m: 35.0,
+            biome_id: 2,
+            temperature_mean_c: 18.0,
+            soil_npk: 0.7,
+            surface_moisture: 0.6,
+            ..Default::default()
+        };
+        let dt = DynamicTileState {
+            solid_wall_height: 1.8,
+            roof_occlusion: 0.6,
+            ..Default::default()
+        };
+        let tile_plain = translate_tile(10, 12, &base, None, 0, 0);
+        let tile_built = translate_tile(10, 12, &base, Some(&dt), 2, 1);
+
+        let mut hot = HotAgentState::default();
+        hot.id = unosim_core::AgentId::new(7, 2);
+        let cold = ColdAgentMind::default();
+        let ag = translate_agent(3, &hot, &cold, None, &[(1, 10, 10), (3, 18, 14)], &[]);
+
+        let comm = CommunityCluster {
+            id: "C-S1".to_string(),
+            year: 3,
+            layer: crate::cluster::CommunityLayer::Social,
+            members: vec![hot.id.as_u64()],
+            centroid: (14.0, 12.0),
+            hull: vec![(10.0, 10.0), (18.0, 10.0), (14.0, 16.0)],
+            mean_mass_kg: 45.0,
+            mean_homeothermy: 0.5,
+            mean_affiliation: 0.0,
+            repro_counts: [1, 0, 0, 0],
+            parent_ids: Vec::new(),
+        };
+        let comm_blk = translate_community(&comm, &[(1, 14.0, 12.0, 1), (3, 14.5, 12.2, 2)]);
+
+        let mut asm = StructuralAssembly::new(unosim_core::AssemblyId::new(1, 1), 40.0, 48.0, 35.0);
+        asm.add_node(unosim_ca::AssemblyNode::default());
+        let asm_blk = translate_assembly(&asm);
+
+        let all_samples = [
+            expr_str,
+            opt_str,
+            tile_plain.narrative,
+            tile_plain.field_journal,
+            tile_built.narrative,
+            ag.narrative,
+            ag.field_journal,
+            comm_blk.narrative,
+            comm_blk.field_journal,
+            asm_blk.narrative,
+        ];
+        for sample in &all_samples {
+            let lower = sample.to_lowercase();
+            for word in banned {
+                assert!(
+                    !lower.contains(word),
+                    "banned/anthropocentric term `{word}` leaked into translated copy: {sample}"
+                );
+            }
         }
     }
 

@@ -532,7 +532,12 @@ impl WorldSim {
                 .clamp(1, w as i32 - 2) as u16;
             let jy = (anchor.y as i32 + (rng.gen_range_u32(9) as i32 - 4))
                 .clamp(1, h as i32 - 2) as u16;
-            let pos = TilePos { x: jx, y: jy };
+            let candidate_elev = grid.base[(jy as usize) * w + (jx as usize)].elevation_m;
+            let pos = if candidate_elev > 0.0 && candidate_elev < 150.0 {
+                TilePos { x: jx, y: jy }
+            } else {
+                anchor
+            };
             let cc = ChunkCoord::from_tile(pos);
             let c_idx = grid.chunk_index(cc);
             grid.wake_chunk(cc);
@@ -1155,7 +1160,7 @@ impl WorldSim {
                 cold.dialect_vec = b.dialect_vec;
                 cold.options[0] = TypedOption::single(MotorPrim::Ingest, 0, 0);
                 cold.options[1] = TypedOption::single(MotorPrim::Rest, 0, 0);
-                let start_kcal = (b.genome.energy_capacity_kcal() * 0.65).clamp(400.0, 2200.0);
+                let start_kcal = (b.genome.energy_capacity_kcal() * 0.78).clamp(500.0, 2600.0);
                 let mat_cd = (b.genome.maturity_years() * (TICKS_PER_YEAR as f32)) as u64;
                 let posture = ObservableSurface::pack_posture(
                     b.genome.dependent_years() > 0.25,
@@ -1289,7 +1294,7 @@ impl WorldSim {
                     let mut spilled: Option<(f32, f32, MatterComp, f32)> = None;
                     if let Some(asm) = self.assemblies.get_mut(assembly_id) {
                         if let Some(node) = asm.nodes.iter_mut().find(|n| n.geom.hollowness > 0.35 && n.geom.porosity < 0.15) {
-                            if node.cavity_fluid.total_grams() > 0.5 {
+                            if node.cavity_fluid.total_grams() > 1e-6 {
                                 spilled = Some((asm.x_m, asm.y_m, std::mem::take(&mut node.cavity_fluid), node.temp_k));
                             }
                             node.cavity_fluid = fluid;
@@ -1382,7 +1387,7 @@ impl WorldSim {
                                 ch.tiles[li].solid_wall_height = prev_w.min((rem_len as f32 * 0.45).min(4.0));
                                 ch.tiles[li].roof_occlusion = ch.tiles[li].roof_occlusion.min((rem_len as f32 * 0.25).min(0.90));
                             }
-                            if prev_w > 1.5 && ch.tiles[li].solid_wall_height <= 1.5 {
+                            if prev_w >= 1.5 && ch.tiles[li].solid_wall_height < 1.5 {
                                 dirty_portal_chunks.push(cc);
                             }
                         }
@@ -1404,7 +1409,7 @@ impl WorldSim {
                             },
                         );
                         // Strict mass conservation: never silently discard `cavity_fluid` on unbind!
-                        if node.cavity_fluid.total_grams() > 0.5 {
+                        if node.cavity_fluid.total_grams() > 1e-6 {
                             let fiid = ItemId::new(self.next_item_idx, 1);
                             self.next_item_idx = self.next_item_idx.wrapping_add(1);
                             let fgeom = PhysicalGeometry::from_matter(&node.cavity_fluid, node.temp_k);
@@ -1440,7 +1445,7 @@ impl WorldSim {
                                         age_ticks: 0,
                                     },
                                 );
-                                if node.cavity_fluid.total_grams() > 0.5 {
+                                if node.cavity_fluid.total_grams() > 1e-6 {
                                     let fiid = ItemId::new(self.next_item_idx, 1);
                                     self.next_item_idx = self.next_item_idx.wrapping_add(1);
                                     let fgeom = PhysicalGeometry::from_matter(&node.cavity_fluid, node.temp_k);
@@ -1474,7 +1479,7 @@ impl WorldSim {
                                 let li = (ty % CHUNK_DIM) * CHUNK_DIM + (tx % CHUNK_DIM);
                                 (ch.tiles[li].water_depth_m, ch.tiles[li].surface_roughness, ch.tiles[li].temperature_c)
                             })
-                            .unwrap_or((0.0, 0.4, b.temperature_mean_c + seasonal_temp_offset_c));
+                            .unwrap_or_else(|| (self.grid.water_depth_at(tx, ty), 0.4, b.temperature_mean_c + seasonal_temp_offset_c));
                         // Biomechanical push-speed envelope: limb push impulse cannot accelerate a small
                         // mass past ~5 m/s in one step (`F <= m * (5.0 - v) / dt`)!
                         let speed_now = sqrtf(asm.vx_m_s * asm.vx_m_s + asm.vy_m_s * asm.vy_m_s);
@@ -1492,14 +1497,17 @@ impl WorldSim {
                         let rep = asm.step_si(&env, 1.0);
                         asm.x_m = clamp_finite(asm.x_m, 1.0, max_x_m);
                         asm.y_m = clamp_finite(asm.y_m, 1.0, max_y_m);
-                        let alt = (asm.z_m - elev).max(0.0);
+                        let tx2 = ((asm.x_m / tile_meters) as usize).min(w as usize - 1);
+                        let ty2 = ((asm.y_m / tile_meters) as usize).min(h as usize - 1);
+                        let elev2 = self.grid.effective_elevation_m(tx2, ty2);
+                        let alt = (asm.z_m - elev2).max(0.0);
                         if alt > self.max_altitude_above_ground_m {
                             self.max_altitude_above_ground_m = alt;
                         }
                         if alt > self.yearly_peaks.max_altitude_m {
                             self.yearly_peaks.max_altitude_m = alt;
-                            self.yearly_peaks.max_altitude_x = tx as u16;
-                            self.yearly_peaks.max_altitude_y = ty as u16;
+                            self.yearly_peaks.max_altitude_x = tx2 as u16;
+                            self.yearly_peaks.max_altitude_y = ty2 as u16;
                             self.yearly_peaks.max_altitude_asm_id = Some(assembly_id.as_u64());
                         }
                         let cur_abs = rep.circuit_current_a.abs();
@@ -1556,7 +1564,7 @@ impl WorldSim {
                             let li = (ty % CHUNK_DIM) * CHUNK_DIM + (tx % CHUNK_DIM);
                             (ch.tiles[li].water_depth_m, ch.tiles[li].surface_roughness, ch.tiles[li].temperature_c)
                         })
-                        .unwrap_or((0.0, 0.4, b.temperature_mean_c + seasonal_temp_offset_c));
+                        .unwrap_or_else(|| (self.grid.water_depth_at(tx, ty), 0.4, b.temperature_mean_c + seasonal_temp_offset_c));
                     let env = AssemblyEnv {
                         ambient_temp_k: dyn_temp_c + 273.15,
                         terrain_elev_m: elev,
@@ -1595,14 +1603,17 @@ impl WorldSim {
                             ch.tiles[li].air_flow = ch.tiles[li].air_flow.max((asm.angular_vel_rad_s.abs() * 0.15).min(1.0));
                         }
                     }
-                    let alt = (asm.z_m - elev).max(0.0);
+                    let tx2 = ((asm.x_m / tile_meters) as usize).min(w as usize - 1);
+                    let ty2 = ((asm.y_m / tile_meters) as usize).min(h as usize - 1);
+                    let elev2 = self.grid.effective_elevation_m(tx2, ty2);
+                    let alt = (asm.z_m - elev2).max(0.0);
                     if alt > self.max_altitude_above_ground_m {
                         self.max_altitude_above_ground_m = alt;
                     }
                     if alt > self.yearly_peaks.max_altitude_m {
                         self.yearly_peaks.max_altitude_m = alt;
-                        self.yearly_peaks.max_altitude_x = tx as u16;
-                        self.yearly_peaks.max_altitude_y = ty as u16;
+                        self.yearly_peaks.max_altitude_x = tx2 as u16;
+                        self.yearly_peaks.max_altitude_y = ty2 as u16;
                         self.yearly_peaks.max_altitude_asm_id = Some(aid.as_u64());
                     }
                     let cur_abs = rep.circuit_current_a.abs();
@@ -1620,6 +1631,101 @@ impl WorldSim {
                         self.em_pulses_emitted += 1;
                     }
                 }
+            }
+        }
+
+        // Daily physical weathering of unmounted assemblies (strict mass conservation:
+        // weathered nodes return to ground items, clear CA wall/roof footprints & dirty portals,
+        // and use deterministic per-bond fracture probabilities without mutating `strain_m`).
+        if is_day && !self.assemblies.is_empty() {
+            let mut mounted_set = std::collections::BTreeSet::new();
+            for ch in &self.chunks {
+                for h_agent in &ch.hot {
+                    if h_agent.alive {
+                        if let Some(aid) = h_agent.mounted_assembly {
+                            mounted_set.insert(aid);
+                        }
+                    }
+                }
+            }
+            let all_aids: Vec<AssemblyId> = self.assemblies.iter().map(|(id, _)| id).collect();
+            let mut weathered_drops: Vec<(u16, u16, MatterComp, PhysicalGeometry, f32)> = Vec::new();
+            let mut ca_cleanups: Vec<(usize, usize, bool, usize)> = Vec::new();
+            let mut to_remove: Vec<AssemblyId> = Vec::new();
+            for aid in all_aids {
+                if mounted_set.contains(&aid) {
+                    continue;
+                }
+                if let Some(asm) = self.assemblies.get_mut(aid) {
+                    if let Some(last) = asm.nodes.last() {
+                        let base_p = match last.comp.bond {
+                            BondPhase::MolecularOrg => 0.008_f32,
+                            BondPhase::IonicBrine | BondPhase::Gas => 0.012,
+                            BondPhase::CovalentNetwork => 0.0018,
+                            BondPhase::Metallic => 0.0009,
+                        };
+                        let ox_mult = 1.0 + 0.5 * last.comp.oxidation;
+                        let mut wrng = DetRng::new(self.config.world_seed ^ 0x5745_4154, self.tick.0, aid.as_u64());
+                        if wrng.gen_bool((base_p * ox_mult).clamp(0.0, 0.25)) {
+                            let ax_m = asm.x_m;
+                            let ay_m = asm.y_m;
+                            let tx = ((ax_m / tile_meters) as u16).min(w - 1);
+                            let ty = ((ay_m / tile_meters) as u16).min(h - 1);
+                            if let Some(node) = asm.pop_node() {
+                                weathered_drops.push((tx, ty, node.comp, node.geom, node.temp_k));
+                                if node.cavity_fluid.total_grams() > 1e-6 {
+                                    let fgeom = PhysicalGeometry::from_matter(&node.cavity_fluid, node.temp_k);
+                                    weathered_drops.push((tx, ty, node.cavity_fluid, fgeom, node.temp_k));
+                                }
+                            }
+                            let removed_entire = asm.nodes.len() <= 1;
+                            let rem_len = asm.nodes.len();
+                            ca_cleanups.push((tx as usize, ty as usize, removed_entire, rem_len));
+                            if removed_entire {
+                                if let Some(rem) = asm.nodes.pop() {
+                                    weathered_drops.push((tx, ty, rem.comp, rem.geom, rem.temp_k));
+                                    if rem.cavity_fluid.total_grams() > 1e-6 {
+                                        let fgeom = PhysicalGeometry::from_matter(&rem.cavity_fluid, rem.temp_k);
+                                        weathered_drops.push((tx, ty, rem.cavity_fluid, fgeom, rem.temp_k));
+                                    }
+                                }
+                                to_remove.push(aid);
+                            }
+                        }
+                    } else {
+                        to_remove.push(aid);
+                    }
+                }
+            }
+            for (tx, ty, removed_entire, rem_len) in ca_cleanups {
+                let cc = ChunkCoord { cx: (tx / CHUNK_DIM) as u16, cy: (ty / CHUNK_DIM) as u16 };
+                let c_idx = self.grid.chunk_index(cc);
+                if let Some(ch) = self.grid.active_chunks[c_idx].as_mut() {
+                    let li = (ty % CHUNK_DIM) * CHUNK_DIM + (tx % CHUNK_DIM);
+                    let prev_w = ch.tiles[li].solid_wall_height;
+                    if removed_entire {
+                        ch.tiles[li].solid_wall_height = (prev_w - 0.90).max(0.0);
+                        ch.tiles[li].roof_occlusion = (ch.tiles[li].roof_occlusion - 0.50).max(0.0);
+                    } else {
+                        ch.tiles[li].solid_wall_height = prev_w.min((rem_len as f32 * 0.45).min(4.0));
+                        ch.tiles[li].roof_occlusion = ch.tiles[li].roof_occlusion.min((rem_len as f32 * 0.25).min(0.90));
+                    }
+                    if prev_w >= 1.5 && ch.tiles[li].solid_wall_height < 1.5 {
+                        dirty_portal_chunks.push(cc);
+                    }
+                }
+            }
+            for aid in to_remove {
+                let _ = self.assemblies.remove(aid);
+            }
+            for (tx, ty, comp, geom, temp_k) in weathered_drops {
+                let ci = self.grid.chunk_index(ChunkCoord::from_tile(TilePos { x: tx, y: ty }));
+                let iid = ItemId::new(self.next_item_idx, 1);
+                self.next_item_idx = self.next_item_idx.wrapping_add(1);
+                push_ground_item(
+                    &mut self.chunks[ci].ground_items,
+                    WorldItem { id: iid, x: tx, y: ty, comp, geom, temp_k, age_ticks: 0 },
+                );
             }
         }
 
@@ -2015,10 +2121,89 @@ struct ChunkTickOutput {
     scent_deposits: Vec<(TilePos, u64, f32)>,
 }
 
+/// Attempt lossless elemental merge of `src` into `dst` (succeeds iff union of active elements <= 6).
+fn try_merge_matter(dst: &mut MatterComp, src: &MatterComp) -> bool {
+    let mut ids = [Element::EMPTY; 6];
+    let mut len = 0usize;
+    for s in 0..6 {
+        if dst.ids[s] != Element::EMPTY && dst.grams[s] > 1e-6 {
+            ids[len] = dst.ids[s];
+            len += 1;
+        }
+    }
+    for s in 0..6 {
+        let el = src.ids[s];
+        if el != Element::EMPTY && src.grams[s] > 1e-6 {
+            if !ids[..len].contains(&el) {
+                if len >= 6 {
+                    return false;
+                }
+                ids[len] = el;
+                len += 1;
+            }
+        }
+    }
+    let m_dst = dst.total_grams().max(0.0);
+    let m_src = src.total_grams().max(0.0);
+    let m_tot = (m_dst + m_src).max(1e-6);
+    dst.oxidation = clamp_finite((dst.oxidation * m_dst + src.oxidation * m_src) / m_tot, 0.0, 1.0);
+    dst.order = clamp_finite((dst.order * m_dst + src.order * m_src) / m_tot, 0.0, 1.0);
+    for s in 0..6 {
+        let el = src.ids[s];
+        let g = src.grams[s];
+        if el != Element::EMPTY && g > 1e-6 {
+            let ok = dst.add_element(el, g);
+            debug_assert!(ok, "union checked <= 6 elements");
+        }
+    }
+    true
+}
+
 fn push_ground_item(items: &mut Vec<WorldItem>, item: WorldItem) {
     if items.len() >= MAX_CHUNK_ITEMS {
-        if let Some((old_idx, _)) = items.iter().enumerate().max_by_key(|(_, it)| it.age_ticks) {
-            items.swap_remove(old_idx);
+        // Strict mass conservation: coalesce into the nearest compatible ground item (preferring matching
+        // bond phase & tile) instead of deleting mass!
+        let mut best_idx: Option<(usize, u32)> = None;
+        for (idx, existing) in items.iter().enumerate() {
+            let bond_pen = if existing.comp.bond == item.comp.bond { 0u32 } else { 10_000 };
+            let dist = existing.x.abs_diff(item.x) as u32 + existing.y.abs_diff(item.y) as u32;
+            let score = bond_pen + dist;
+            if best_idx.map(|(_, s)| score < s).unwrap_or(true) {
+                let mut probe = existing.comp;
+                if try_merge_matter(&mut probe, &item.comp) {
+                    best_idx = Some((idx, score));
+                }
+            }
+        }
+        if let Some((idx, _)) = best_idx {
+            let m_old = items[idx].comp.total_grams().max(0.0);
+            let m_new = item.comp.total_grams().max(0.0);
+            let m_tot = (m_old + m_new).max(1e-6);
+            if try_merge_matter(&mut items[idx].comp, &item.comp) {
+                items[idx].temp_k = clamp_finite((items[idx].temp_k * m_old + item.temp_k * m_new) / m_tot, 50.0, 4000.0);
+                items[idx].geom = PhysicalGeometry::from_matter(&items[idx].comp, items[idx].temp_k);
+                return;
+            }
+        }
+        // Fallback: coalesce two oldest compatible existing items so the chunk stays bounded without mass loss.
+        let mut pair: Option<(usize, usize)> = None;
+        'outer: for i in 0..items.len() {
+            for j in (i + 1)..items.len() {
+                let mut probe = items[i].comp;
+                if try_merge_matter(&mut probe, &items[j].comp) {
+                    pair = Some((i, j));
+                    break 'outer;
+                }
+            }
+        }
+        if let Some((i, j)) = pair {
+            let other = items.swap_remove(j);
+            let m_old = items[i].comp.total_grams().max(0.0);
+            let m_new = other.comp.total_grams().max(0.0);
+            let m_tot = (m_old + m_new).max(1e-6);
+            let _ = try_merge_matter(&mut items[i].comp, &other.comp);
+            items[i].temp_k = clamp_finite((items[i].temp_k * m_old + other.temp_k * m_new) / m_tot, 50.0, 4000.0);
+            items[i].geom = PhysicalGeometry::from_matter(&items[i].comp, items[i].temp_k);
         }
     }
     items.push(item);
@@ -2218,7 +2403,11 @@ fn process_chunk_v5(
                     base_t.temperature_mean_c + seasonal_temp_offset_c,
                     if base_t.river_discharge > 25.0 { 0.4 } else { 0.0 },
                     0.0,
-                    (base_t.soil_npk * base_t.surface_moisture * 2400.0).clamp(0.0, 2400.0),
+                    if base_t.elevation_m > 0.0 && base_t.elevation_m < 195.0 {
+                        (base_t.soil_npk * base_t.surface_moisture * 4800.0).clamp(0.0, 5500.0)
+                    } else {
+                        0.0
+                    },
                     0.4,
                     0,
                     0.0,
@@ -2238,7 +2427,7 @@ fn process_chunk_v5(
         let mat_y = genome.maturity_years();
         let dep_y = genome.dependent_years();
         let age_scale = if age_y < mat_y * 0.7 { 0.55 } else { 1.0 };
-        let gest_scale = if pop.hot[i].gestation_progress > 0.0 { 1.20 } else { 1.0 };
+        let gest_scale = if pop.hot[i].gestation_progress > 0.0 { 1.12 } else { 1.0 };
         let cap_kcal = genome.energy_capacity_kcal();
         let basal_burn = genome.basal_kcal_per_day() * age_scale * gest_scale * dt_days;
         pop.hot[i].energy_kcal = clamp_finite(pop.hot[i].energy_kcal - basal_burn, 0.0, cap_kcal * 1.1);
@@ -2261,8 +2450,8 @@ fn process_chunk_v5(
         if t_err > genome.thermal_tolerance_span_c() {
             let excess = t_err - genome.thermal_tolerance_span_c();
             // Endotherms burn extra calories defending core temp; ectotherms lose mobility/tissue integrity
-            pop.hot[i].energy_kcal = (pop.hot[i].energy_kcal - excess * 6.0 * homeo_k * dt_days).max(0.0);
-            pop.hot[i].tissue_integrity = (pop.hot[i].tissue_integrity - excess * 0.004 * dt_days).max(0.0);
+            pop.hot[i].energy_kcal = (pop.hot[i].energy_kcal - excess * 4.2 * homeo_k * dt_days).max(0.0);
+            pop.hot[i].tissue_integrity = (pop.hot[i].tissue_integrity - excess * 0.003 * dt_days).max(0.0);
             pop.hot[i].pain = (pop.hot[i].pain + 0.05).min(1.0);
         }
 
@@ -2303,11 +2492,18 @@ fn process_chunk_v5(
         }
 
         if pop.hot[i].energy_kcal <= 10.0 || pop.hot[i].hydration <= 0.02 {
-            pop.hot[i].tissue_integrity = (pop.hot[i].tissue_integrity - 0.35 * dt_days).max(0.0);
-            pop.hot[i].pain = (pop.hot[i].pain + 0.15).min(1.0);
-        } else if pop.hot[i].tissue_integrity < 1.0 && pop.hot[i].energy_kcal > cap_kcal * 0.45 {
-            pop.hot[i].tissue_integrity = (pop.hot[i].tissue_integrity + 0.06 * dt_days).min(1.0);
-            pop.hot[i].pain = (pop.hot[i].pain - 0.08 * dt_days).max(0.0);
+            pop.hot[i].tissue_integrity = (pop.hot[i].tissue_integrity - 0.16 * dt_days).max(0.0);
+            pop.hot[i].pain = (pop.hot[i].pain + 0.12).min(1.0);
+        } else {
+            if pop.hot[i].tissue_integrity < 1.0
+                && pop.hot[i].energy_kcal > cap_kcal * 0.35
+                && pop.hot[i].hydration > 0.25
+            {
+                pop.hot[i].tissue_integrity = (pop.hot[i].tissue_integrity + 0.10 * dt_days).min(1.0);
+            }
+            if pop.hot[i].pain > 0.0 && t_err <= genome.thermal_tolerance_span_c() {
+                pop.hot[i].pain = (pop.hot[i].pain - 0.14 * dt_days).max(0.0);
+            }
         }
 
         // Gestation / incubation progression (evolvable duration & clutch size!)
@@ -2327,10 +2523,10 @@ fn process_chunk_v5(
                     } else {
                         base_child_g.clone_with_mutation(&mut rng)
                     };
-                    // Small generational articulatory drift enables true dialect divergence across isolated basins!
+                    // Generational articulatory drift enables true regional dialect divergence across basins!
                     let mut child_dial = pop.cold[i].dialect_vec;
                     for d in &mut child_dial {
-                        *d = clamp_finite(*d + (rng.next_f32() - 0.5) * 0.08, -3.0, 3.0);
+                        *d = clamp_finite(*d + (rng.next_f32() - 0.5) * 0.28, -3.0, 3.0);
                     }
                     let d_bits = dialect_quantized_u16(&child_dial);
                     out.births.push(PendingBirth {
@@ -2360,8 +2556,8 @@ fn process_chunk_v5(
         let repro_ready = age_y >= mat_y
             && pop.hot[i].gestation_progress == 0.0
             && t >= pop.repro_cooldown_tick[i]
-            && pop.hot[i].energy_kcal > cap_kcal * 0.55
-            && pop.hot[i].tissue_integrity > 0.55;
+            && pop.hot[i].energy_kcal > cap_kcal * 0.48
+            && pop.hot[i].tissue_integrity > 0.50;
         let posture = ObservableSurface::pack_posture(
             is_juvenile,
             hungry_distress,
@@ -2604,16 +2800,26 @@ fn process_chunk_v5(
         } else {
             // Check acute physiological survival needs first (pure biological homeostasis, not social script!)
             let holding_edible = held_class == 1;
+            let cur_eff_e = base_t.elevation_m + ca.as_deref().map(|c| c.tiles[li].elevation_delta_m).unwrap_or(0.0);
+            let cur_wall = ca.as_deref().map(|c| c.tiles[li].solid_wall_height).unwrap_or(0.0);
+            let safe_to_dismount = tile_passable_for(genome.locomotion_mode(), cur_eff_e, tile_water, cur_wall)
+                && (pop.hot[i].z - cur_eff_e).abs() <= 2.5;
             if pop.hot[i].hydration < 0.34 {
-                if tile_water > 0.03 || base_t.surface_moisture > 0.30 || tile_flora > 150.0 {
+                if tile_water > 0.03 || base_t.surface_moisture > 0.22 || tile_flora > 60.0 {
                     chosen_prim = MotorPrim::Ingest;
+                } else if pop.hot[i].mounted_assembly.is_some() && safe_to_dismount {
+                    // Step off a stationary/heavy assembly when thirsty (only when current tile is physically safe!)
+                    chosen_prim = MotorPrim::Dismount;
                 } else {
                     chosen_prim = MotorPrim::Move;
                     foraging_move = true;
                 }
-            } else if pop.hot[i].energy_kcal < cap_kcal * 0.45 {
-                if tile_flora > 100.0 || holding_edible {
+            } else if pop.hot[i].energy_kcal < cap_kcal * 0.55 {
+                if tile_flora > 40.0 || holding_edible {
                     chosen_prim = MotorPrim::Ingest;
+                } else if pop.hot[i].mounted_assembly.is_some() && safe_to_dismount {
+                    // Step off a stationary/heavy assembly to forage nearby flora (only when current tile is physically safe!)
+                    chosen_prim = MotorPrim::Dismount;
                 } else {
                     chosen_prim = MotorPrim::Move;
                     foraging_move = true;
@@ -2645,7 +2851,8 @@ fn process_chunk_v5(
                     {
                         continue;
                     }
-                    let mut sc = opt.mean_reward + 0.08 * (opt.step_len as f32).min(4.0);
+                    let mut sc = opt.mean_reward
+                        + 0.09 * (opt.distinct_prim_count().saturating_sub(1) as f32).min(3.0);
                     if let Some((ehd, cp, next_ctx)) = ctx_preds[(s0.prim as usize) % 16] {
                         sc += ehd + cur_drive * cp;
                         if !ab.ablate_empowerment {
@@ -2795,13 +3002,22 @@ fn process_chunk_v5(
                             }
                         }
                         MotorPrim::EmitSignal => {
-                            sc += 0.15 + mcr_boost + 0.15 * best_peer_valence;
+                            let last_len = (pop.cold[i].recent_trace_len as usize).min(4);
+                            let repeated = last_len > 0
+                                && pop.cold[i].recent_ext_trace[last_len - 1].1 == MotorPrim::EmitSignal as u8;
+                            sc += 0.15 + mcr_boost + 0.15 * best_peer_valence - if repeated { 0.28 } else { 0.0 };
                         }
                         MotorPrim::EmitScent => {
-                            sc += 0.14 + if aff_pol < 0.0 { 0.20 } else { 0.05 };
+                            let last_len = (pop.cold[i].recent_trace_len as usize).min(4);
+                            let repeated = last_len > 0
+                                && pop.cold[i].recent_ext_trace[last_len - 1].1 == MotorPrim::EmitScent as u8;
+                            sc += 0.14 + if aff_pol < 0.0 { 0.20 } else { 0.05 } - if repeated { 0.28 } else { 0.0 };
                         }
                         MotorPrim::ScratchMark => {
-                            sc += 0.12 + mcr_boost * 0.5;
+                            let last_len = (pop.cold[i].recent_trace_len as usize).min(4);
+                            let repeated = last_len > 0
+                                && pop.cold[i].recent_ext_trace[last_len - 1].1 == MotorPrim::ScratchMark as u8;
+                            sc += 0.12 + mcr_boost * 0.5 - if repeated { 0.28 } else { 0.0 };
                         }
                         MotorPrim::Rest => {
                             sc += pop.hot[i].fatigue * 0.55 - 0.15;
@@ -2846,8 +3062,8 @@ fn process_chunk_v5(
                     }
                     pop.hot[i].hydration = (pop.hot[i].hydration + 0.55).min(1.0);
                     visible_success_cue = true;
-                } else if base_t.surface_moisture > 0.30 {
-                    let dew = (0.18 + 0.35 * base_t.surface_moisture).min(0.45);
+                } else if base_t.surface_moisture > 0.22 {
+                    let dew = (0.20 + 0.38 * base_t.surface_moisture).min(0.48);
                     pop.hot[i].hydration = (pop.hot[i].hydration + dew).min(1.0);
                 }
                 let mut ate = false;
@@ -2865,8 +3081,8 @@ fn process_chunk_v5(
                         visible_success_cue = true;
                     }
                 }
-                if !ate && tile_flora > 80.0 {
-                    let take = (cap_kcal * 0.42).min(tile_flora);
+                if !ate && tile_flora > 40.0 {
+                    let take = (cap_kcal * 0.65).min(tile_flora);
                     if let Some(chunk) = ca.as_deref_mut() {
                         chunk.tiles[li].flora_kcal = (chunk.tiles[li].flora_kcal - take).max(0.0);
                     }
@@ -2933,15 +3149,14 @@ fn process_chunk_v5(
                     }
                 }
 
-                // 2. If foraging/thirsty, search within local sensory radius <= 6 tiles (zero chunk-wide omniscience!)
-                if !moved && (foraging_move || seek_water) && ca.is_some() {
-                    let chunk = ca.as_deref().unwrap();
+                // 2. If foraging/thirsty, search within local sensory radius <= 6 tiles (24m sight, across chunk edges cleanly!)
+                if !moved && (foraging_move || seek_water) {
                     let mut best_tx = pop.hot[i].x as i32;
                     let mut best_ty = pop.hot[i].y as i32;
                     let mut best_score = if seek_water {
-                        tile_water * 5.0 + base_t.surface_moisture
+                        (tile_water * 5.0 + base_t.surface_moisture).max(0.25)
                     } else {
-                        tile_flora
+                        tile_flora.max(120.0)
                     };
                     if let Some(mem_tile) = remembered_goal {
                         let d_mem = mem_tile.x.abs_diff(pop.hot[i].x) + mem_tile.y.abs_diff(pop.hot[i].y);
@@ -2950,37 +3165,48 @@ fn process_chunk_v5(
                             pop.cold[i].goal_chunk_y = mem_tile.y / (CHUNK_DIM as u16);
                         }
                     }
-                    let lx0 = (pop.hot[i].x as usize) % CHUNK_DIM;
-                    let ly0 = (pop.hot[i].y as usize) % CHUNK_DIM;
-                    for sample_idx in 0..12 {
+                    for sample_idx in 0..16 {
                         let (dx, dy) = match sample_idx {
                             0 => (3, 0),
                             1 => (-3, 0),
                             2 => (0, 3),
                             3 => (0, -3),
+                            4 => (5, 5),
+                            5 => (-5, 5),
+                            6 => (5, -5),
+                            7 => (-5, -5),
                             _ => (
                                 (rng.gen_range_u32(13) as i32) - 6,
                                 (rng.gen_range_u32(13) as i32) - 6,
                             ),
                         };
-                        let nlx = lx0 as i32 + dx;
-                        let nly = ly0 as i32 + dy;
-                        if nlx < 0 || nlx >= CHUNK_DIM as i32 || nly < 0 || nly >= CHUNK_DIM as i32 {
-                            continue;
-                        }
-                        let rli = (nly as usize) * CHUNK_DIM + (nlx as usize);
-                        let gx = (pop.coord.cx as usize) * CHUNK_DIM + (nlx as usize);
-                        let gy = (pop.coord.cy as usize) * CHUNK_DIM + (nly as usize);
+                        let gx = (pop.hot[i].x as i32 + dx).clamp(0, w as i32 - 1) as usize;
+                        let gy = (pop.hot[i].y as i32 + dy).clamp(0, h as i32 - 1) as usize;
                         let rb = &grid_base[gy * (w as usize) + gx];
-                        let nt = &chunk.tiles[rli];
-                        let eff_e = rb.elevation_m + nt.elevation_delta_m;
-                        if !tile_passable_for(loco, eff_e, nt.water_depth_m, nt.solid_wall_height) {
+                        let same_chunk = ChunkCoord::from_tile(TilePos { x: gx as u16, y: gy as u16 }) == pop.coord;
+                        let est_f = if rb.elevation_m > 0.0 && rb.elevation_m < 195.0 {
+                            (rb.soil_npk * rb.surface_moisture * 4800.0).clamp(0.0, 5500.0)
+                        } else {
+                            0.0
+                        };
+                        let (eff_e, nw, nwall, nflora) = if same_chunk {
+                            if let Some(chunk) = ca.as_deref() {
+                                let rli = (gy % CHUNK_DIM) * CHUNK_DIM + (gx % CHUNK_DIM);
+                                let nt = &chunk.tiles[rli];
+                                (rb.elevation_m + nt.elevation_delta_m, nt.water_depth_m, nt.solid_wall_height, nt.flora_kcal)
+                            } else {
+                                (rb.elevation_m, if rb.river_discharge > 25.0 { 0.4 } else { 0.0 }, 0.0, est_f)
+                            }
+                        } else {
+                            (rb.elevation_m, if rb.river_discharge > 25.0 { 0.4 } else { 0.0 }, 0.0, est_f)
+                        };
+                        if !tile_passable_for(loco, eff_e, nw, nwall) {
                             continue;
                         }
                         let sc = if seek_water {
-                            nt.water_depth_m * 5.0 + rb.surface_moisture
+                            nw * 5.0 + rb.surface_moisture
                         } else {
-                            nt.flora_kcal
+                            nflora
                         };
                         if sc > best_score {
                             best_score = sc;
@@ -2994,11 +3220,20 @@ fn process_chunk_v5(
                         let dy = (best_ty - pop.hot[i].y as i32).clamp(-stride, stride);
                         let nx = (pop.hot[i].x as i32 + dx).clamp(0, w as i32 - 1) as u16;
                         let ny = (pop.hot[i].y as i32 + dy).clamp(0, h as i32 - 1) as u16;
-                        let nli = ((ny as usize) % CHUNK_DIM) * CHUNK_DIM + ((nx as usize) % CHUNK_DIM);
                         let nb = &grid_base[(ny as usize) * (w as usize) + (nx as usize)];
-                        let nt = &chunk.tiles[nli];
-                        let eff_e = nb.elevation_m + nt.elevation_delta_m;
-                        if tile_passable_for(loco, eff_e, nt.water_depth_m, nt.solid_wall_height) {
+                        let same_c = ChunkCoord::from_tile(TilePos { x: nx, y: ny }) == pop.coord;
+                        let (eff_e, nw, nwall) = if same_c {
+                            if let Some(chunk) = ca.as_deref() {
+                                let nli = ((ny as usize) % CHUNK_DIM) * CHUNK_DIM + ((nx as usize) % CHUNK_DIM);
+                                let nt = &chunk.tiles[nli];
+                                (nb.elevation_m + nt.elevation_delta_m, nt.water_depth_m, nt.solid_wall_height)
+                            } else {
+                                (nb.elevation_m, if nb.river_discharge > 25.0 { 0.4 } else { 0.0 }, 0.0)
+                            }
+                        } else {
+                            (nb.elevation_m, if nb.river_discharge > 25.0 { 0.4 } else { 0.0 }, 0.0)
+                        };
+                        if tile_passable_for(loco, eff_e, nw, nwall) {
                             pop.hot[i].x = nx;
                             pop.hot[i].y = ny;
                             pop.hot[i].z = eff_e;
@@ -3024,14 +3259,17 @@ fn process_chunk_v5(
                     };
                     if goal == pop.coord {
                         if rng.gen_bool(0.18) {
-                            // Multi-chunk migration leg (<= 4 chunks per leg, chaining across basins cleanly!)
+                            // Blind local multi-chunk exploration bearing (<= 4 chunks, zero distant terrain omniscience
+                            // and zero terrestrial elevation bias; HPA* portals + local locomotion validate passability).
                             let dx_c = (rng.gen_range_u32(9) as i32) - 4;
                             let dy_c = (rng.gen_range_u32(9) as i32) - 4;
                             let gcx = (pop.coord.cx as i32 + dx_c).clamp(0, chunks_x as i32 - 1) as u16;
                             let gcy = (pop.coord.cy as i32 + dy_c).clamp(0, chunks_y as i32 - 1) as u16;
-                            goal = ChunkCoord { cx: gcx, cy: gcy };
-                            pop.cold[i].goal_chunk_x = gcx;
-                            pop.cold[i].goal_chunk_y = gcy;
+                            if gcx != pop.coord.cx || gcy != pop.coord.cy {
+                                goal = ChunkCoord { cx: gcx, cy: gcy };
+                                pop.cold[i].goal_chunk_x = gcx;
+                                pop.cold[i].goal_chunk_y = gcy;
+                            }
                         } else {
                             // Cardinal neighbor (avoids unnecessary diagonal A* calls!)
                             let (dcx, dcy) = match chosen_param % 4 {
@@ -3079,6 +3317,66 @@ fn process_chunk_v5(
                             moved = true;
                         }
                     } else {
+                        pop.cold[i].goal_chunk_x = u16::MAX;
+                        pop.cold[i].goal_chunk_y = u16::MAX;
+                    }
+                }
+                // 4. Local coastal/ridge obstacle-avoidance fallback: march 1..=step_r tile-by-tile
+                //    along each of 8 bearings (stopping at any wall/cliff/ocean barrier so organisms
+                //    never tunnel through obstacles!) and pick the highest-forage reachable neighbor.
+                if !moved {
+                    let mut best_step: Option<(u16, u16, f32, f32)> = None;
+                    let step_r = (max_stride as i32).clamp(1, 3);
+                    const DIRS8: [(i32, i32); 8] = [
+                        (1, 0), (-1, 0), (0, 1), (0, -1),
+                        (1, 1), (1, -1), (-1, 1), (-1, -1),
+                    ];
+                    let rot = (rng.gen_range_u32(8) as usize) & 7;
+                    for k in 0..8 {
+                        let (ddx, ddy) = DIRS8[(k + rot) & 7];
+                        let mut cur_x = pop.hot[i].x as i32;
+                        let mut cur_y = pop.hot[i].y as i32;
+                        for _s in 1..=step_r {
+                            let nx_i = (cur_x + ddx).clamp(0, w as i32 - 1);
+                            let ny_i = (cur_y + ddy).clamp(0, h as i32 - 1);
+                            if nx_i == cur_x && ny_i == cur_y {
+                                break;
+                            }
+                            let nx = nx_i as u16;
+                            let ny = ny_i as u16;
+                            let nb = &grid_base[(ny as usize) * (w as usize) + (nx as usize)];
+                            let est_f = if nb.elevation_m > 0.0 && nb.elevation_m < 195.0 {
+                                (nb.soil_npk * nb.surface_moisture * 4800.0).clamp(0.0, 5500.0)
+                            } else {
+                                0.0
+                            };
+                            let (eff_e, nw, nwall, nflora) = if ChunkCoord::from_tile(TilePos { x: nx, y: ny }) == pop.coord {
+                                if let Some(chunk) = ca.as_deref() {
+                                    let nli = ((ny as usize) % CHUNK_DIM) * CHUNK_DIM + ((nx as usize) % CHUNK_DIM);
+                                    let nt = &chunk.tiles[nli];
+                                    (nb.elevation_m + nt.elevation_delta_m, nt.water_depth_m, nt.solid_wall_height, nt.flora_kcal)
+                                } else {
+                                    (nb.elevation_m, if nb.river_discharge > 25.0 { 0.4 } else { 0.0 }, 0.0, est_f)
+                                }
+                            } else {
+                                (nb.elevation_m, if nb.river_discharge > 25.0 { 0.4 } else { 0.0 }, 0.0, est_f)
+                            };
+                            if !tile_passable_for(loco, eff_e, nw, nwall) {
+                                break;
+                            }
+                            cur_x = nx_i;
+                            cur_y = ny_i;
+                            let sc = if seek_water { nw * 5000.0 + nb.surface_moisture * 1000.0 + nflora * 0.2 } else { nflora };
+                            if best_step.map(|b| sc > b.3).unwrap_or(true) {
+                                best_step = Some((nx, ny, eff_e, sc));
+                            }
+                        }
+                    }
+                    if let Some((nx, ny, eff_e, _)) = best_step {
+                        pop.hot[i].x = nx;
+                        pop.hot[i].y = ny;
+                        pop.hot[i].z = eff_e;
+                        moved = true;
                         pop.cold[i].goal_chunk_x = u16::MAX;
                         pop.cold[i].goal_chunk_y = u16::MAX;
                     }
@@ -3194,10 +3492,18 @@ fn process_chunk_v5(
                             visible_success_cue = true;
                         }
                     }
-                // (b) Physical strike against touching peer (`d <= 1`) when solitary/territorial or param triggers conflict
-                } else if touch_len > 0 && (chosen_param == 7 || (aff_pol < -0.2 && pop.hot[i].affiliation_stress > 0.25)) {
+                // (b) Physical strike against touching peer (`d <= 1`) driven by actual territorial/hostile stress (not accidental craft friendly-fire!)
+                } else if touch_len > 0 && {
+                    let pj_id = pop.hot[touch_peers[0].0].id;
+                    let hostile_tom = !ab.ablate_tom
+                        && pop.cold[i]
+                            .tom_models
+                            .iter()
+                            .any(|m| m.occupied && m.agent == Some(pj_id) && (m.fear > 0.30 || m.valence_ema < -0.20));
+                    (aff_pol < -0.2 && pop.hot[i].affiliation_stress > 0.25) || (chosen_param == 7 && hostile_tom)
+                } {
                     let pj = touch_peers[0].0;
-                    let dmg = (0.08 * genome.muscle_strength() * (held_hardness * 0.35).max(0.5)).clamp(0.04, 0.45);
+                    let dmg = (0.04 * genome.muscle_strength() * (held_hardness * 0.35).max(0.5)).clamp(0.02, 0.14);
                     pop.hot[pj].tissue_integrity = (pop.hot[pj].tissue_integrity - dmg).max(0.0);
                     pop.hot[pj].pain = (pop.hot[pj].pain + dmg * 1.4).min(1.0);
                     if !ab.ablate_tom {
@@ -3396,13 +3702,19 @@ fn process_chunk_v5(
                 };
                 if !ab.ablate_signals {
                     if let Some(peer_idx) = target_peer {
-                        // Stable arbitrary waveform keyed by agent's salient sensory context (NO `^ (t << 8)` scramble!)
+                        // Stable arbitrary high-entropy waveform keyed by dialect + salient sensory context
+                        // (distinct dialects invent distinct symbols; identical context in same dialect stays learnable!)
                         let salient_field = (chosen_param % 8) as u8;
                         let salient_val = sensors[salient_field as usize];
-                        let wave = (pop.hot[i].surface.0 & 0xFFFF_0000)
-                            ^ ((salient_field as u64) << 8)
-                            ^ (salient_val as u64)
-                            ^ ((chosen_param as u64) << 32);
+                        let dial_band = ((pop.hot[i].surface.0 >> 16) & 0xFFFF) ^ 0x5A3C;
+                        let raw_wave = (dial_band << 20)
+                            ^ ((salient_field as u64) << 12)
+                            ^ ((salient_val as u64) << 4)
+                            ^ (chosen_param as u64);
+                        let mut wave = raw_wave.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                        wave = (wave ^ (wave >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                        wave = (wave ^ (wave >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                        wave ^= wave >> 31;
 
                         // Sender optionally binds its own grounded `GrammarExpr` into its OWN lexicon
                         if !ab.ablate_grammar {
@@ -3547,8 +3859,8 @@ fn process_chunk_v5(
                                     t as u32,
                                 );
                             }
-                            // Only the LISTENER drifts its dialect toward the heard signal!
-                            let bits_b = drift_dialect(&mut pop.cold[peer_idx].dialect_vec, &pkt.dialect, 0.02);
+                            // Only the LISTENER drifts its dialect gently toward an intelligible heard signal!
+                            let bits_b = drift_dialect(&mut pop.cold[peer_idx].dialect_vec, &pkt.dialect, 0.0006 * intel);
                             pop.hot[peer_idx].surface = pop.hot[peer_idx].surface.with_dialect(bits_b);
                             out.signal_exchanges += 1;
                         }
@@ -3640,7 +3952,7 @@ fn process_chunk_v5(
                         pop.hot[i].gestation_progress = 0.01;
                         let cd_ticks = ((genome.gestation_days() * 1.4) as u64) * TICKS_PER_DAY;
                         pop.repro_cooldown_tick[i] = t + cd_ticks;
-                        pop.hot[i].energy_kcal = (pop.hot[i].energy_kcal - cap_kcal * 0.12).max(0.0);
+                        pop.hot[i].energy_kcal = (pop.hot[i].energy_kcal - cap_kcal * 0.08).max(0.0);
                         mated_ok = true;
                     } else if let Some(&(p_idx, _)) = touch_peers[..touch_len].iter().find(|&&(j, _)| {
                         // Select touching candidate strictly by observable mating-readiness cues (no genome reading!)
@@ -3665,7 +3977,7 @@ fn process_chunk_v5(
                             pop.hot[i].gestation_progress = 0.01;
                             let cd_ticks = ((genome.gestation_days() * 1.5) as u64) * TICKS_PER_DAY;
                             pop.repro_cooldown_tick[i] = t + cd_ticks;
-                            pop.hot[i].energy_kcal = (pop.hot[i].energy_kcal - cap_kcal * 0.10).max(0.0);
+                            pop.hot[i].energy_kcal = (pop.hot[i].energy_kcal - cap_kcal * 0.08).max(0.0);
                             mated_ok = true;
                         }
                     }
@@ -4020,10 +4332,137 @@ where
             .map_err(|e| format!("write y{yr}: {e}"))?;
         on_year(yr, &ys);
     }
+    arch.finalize()
+        .map_err(|e| format!("finalize archive: {e}"))?;
     Ok(sim.collect_metrics())
 }
 
 /// Run a headless V5 observation sweep for `years` simulated years.
 pub fn run_sweep(config: ProfileConfig, years: u32, initial_agents: usize, parallel: bool) -> WorldMetrics {
     run_sweep_with_observer(config, years, initial_agents, parallel, |_, _, _| {})
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn push_ground_item_conserves_total_elemental_mass_at_capacity() {
+        let mut items: Vec<WorldItem> = Vec::new();
+        let mut expected_grams = 0.0_f64;
+        for idx in 0..(MAX_CHUNK_ITEMS + 24) {
+            let (el, bond) = match idx % 4 {
+                0 => (Element::Si, BondPhase::CovalentNetwork),
+                1 => (Element::C, BondPhase::MolecularOrg),
+                2 => (Element::Fe, BondPhase::Metallic),
+                _ => (Element::Na, BondPhase::IonicBrine),
+            };
+            let grams = 250.0 + (idx as f32) * 3.0;
+            expected_grams += grams as f64;
+            let comp = MatterComp::from_pairs(&[(el, grams)], 0.2, 0.5, bond);
+            let geom = PhysicalGeometry::from_matter(&comp, 293.15);
+            push_ground_item(
+                &mut items,
+                WorldItem {
+                    id: ItemId::new(idx as u32, 1),
+                    x: (idx % 16) as u16,
+                    y: ((idx / 16) % 16) as u16,
+                    comp,
+                    geom,
+                    temp_k: 293.15,
+                    age_ticks: idx as u32,
+                },
+            );
+        }
+        assert!(items.len() <= MAX_CHUNK_ITEMS, "chunk item vec should coalesce at cap");
+        let actual_grams: f64 = items.iter().map(|it| it.comp.total_grams() as f64).sum();
+        assert!(
+            (actual_grams - expected_grams).abs() < 1e-1,
+            "mass must be strictly conserved across coalescing (expected {expected_grams}, got {actual_grams})"
+        );
+    }
+
+    #[test]
+    fn assembly_weathering_clears_ca_walls_and_preserves_tether_strain_and_mass() {
+        let mut cfg = ProfileConfig::research_default(12345, 64);
+        cfg.ablations.ablate_beacon = true;
+        let (mut sim, _) = WorldSim::new(cfg, 0);
+        let tile_m = sim.config.scale.tile_meters;
+        let tx = 20usize;
+        let ty = 20usize;
+        let cc = ChunkCoord::from_tile(TilePos { x: tx as u16, y: ty as u16 });
+        let ch = sim.grid.wake_chunk(cc);
+        let li = (ty % CHUNK_DIM) * CHUNK_DIM + (tx % CHUNK_DIM);
+        ch.tiles[li].solid_wall_height = 2.0;
+        ch.tiles[li].roof_occlusion = 0.6;
+
+        let mut asm = StructuralAssembly::new(
+            AssemblyId::new(0, 1),
+            tx as f32 * tile_m + 0.5,
+            ty as f32 * tile_m + 0.5,
+            sim.grid.effective_elevation_m(tx, ty),
+        );
+        let mut n0 = AssemblyNode {
+            comp: MatterComp::from_pairs(&[(Element::C, 400.0)], 0.3, 0.2, BondPhase::MolecularOrg),
+            geom: PhysicalGeometry::default(),
+            temp_k: 293.15,
+            strain_m: 0.42,
+            cavity_fluid: MatterComp::from_pairs(&[(Element::H, 0.25)], 0.0, 0.0, BondPhase::IonicBrine),
+        };
+        let n1 = AssemblyNode {
+            comp: MatterComp::from_pairs(&[(Element::Na, 300.0)], 0.9, 0.1, BondPhase::IonicBrine),
+            geom: PhysicalGeometry::default(),
+            temp_k: 293.15,
+            strain_m: 0.17,
+            cavity_fluid: MatterComp::from_pairs(&[(Element::O, 0.20)], 0.0, 0.0, BondPhase::IonicBrine),
+        };
+        let expected_grams = n0.comp.total_grams() + n0.cavity_fluid.total_grams()
+            + n1.comp.total_grams() + n1.cavity_fluid.total_grams();
+        let a = asm.add_node(n0).unwrap();
+        let b = asm.add_node(n1).unwrap();
+        asm.joints.push(unosim_ca::AssemblyJoint {
+            a,
+            b,
+            kind: JointKind::FlexibleTether,
+            rest_length_m: 1.0,
+            stiffness_n_m: 100.0,
+            gap_closed: false,
+            snapped: false,
+        });
+        asm.topology_dirty = true;
+        let aid = sim.assemblies.insert(asm);
+        sim.assemblies.get_mut(aid).unwrap().id = aid;
+        // Suppress unused warning on n0
+        let _ = &mut n0;
+
+        let mut due = Vec::new();
+        let mut saw_unmutated_strain = false;
+        // Step up to 400 days until the unmounted brine/organic assembly weathers away
+        for _ in 0..(400 * TICKS_PER_DAY) {
+            sim.step_tick(false, &mut due, None);
+            if let Some(a_ref) = sim.assemblies.get(aid) {
+                if let Some(last) = a_ref.nodes.last() {
+                    // Weathering must NEVER mutate `strain_m`!
+                    assert!(
+                        (last.strain_m - 0.17).abs() < 1e-5 || (last.strain_m - 0.42).abs() < 1e-5,
+                        "weathering must not alias/mutate FlexibleTether strain_m (got {})",
+                        last.strain_m
+                    );
+                    saw_unmutated_strain = true;
+                }
+            } else {
+                break;
+            }
+        }
+        assert!(saw_unmutated_strain);
+        assert!(sim.assemblies.get(aid).is_none(), "unmounted brine/organic assembly should weather within 400 days");
+        let ci = sim.grid.chunk_index(cc);
+        let wall_after = sim.grid.active_chunks[ci].as_ref().unwrap().tiles[li].solid_wall_height;
+        assert!(wall_after < 1.5, "weathering must clear solid_wall_height (got {wall_after})");
+        let ground_grams: f32 = sim.chunks[ci].ground_items.iter().map(|it| it.comp.total_grams()).sum();
+        assert!(
+            (ground_grams - expected_grams).abs() < 1e-2,
+            "weathering must conserve all node + <0.5g cavity_fluid mass (expected {expected_grams}, got {ground_grams})"
+        );
+    }
 }

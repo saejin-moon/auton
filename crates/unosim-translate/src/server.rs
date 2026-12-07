@@ -1,12 +1,16 @@
-//! Localhost-only `axum` HTTP server wiring server-rendered `maud` views, inspector partials,
-//! binary RGBA rasters, and interactive canvas/graph overlays.
+//! Localhost-only `axum` HTTP server powering the 1990s pure-canvas `unosim-translate` desktop:
+//! minimal `<canvas>` shell, binary RGBA cartographic rasters, and structured JSON endpoints.
 
-use crate::compare::build_comparison;
+use crate::compare::{ComparePayload, build_comparison, format_repro_command};
 use crate::graphs::{build_agent_network, build_culture_network};
 use crate::index::RunIndex;
 use crate::raster::{RasterLayer, render_raster};
 use crate::store::{RunSlot, WorldStore};
-use crate::translate::{TranslationMode, synthesize_chronicle};
+use crate::translate::{
+    TranslatedBlock, format_agent_handle, format_symbol_hex, motor_name, stratum_name,
+    synthesize_chronicle, translate_agent, translate_assembly, translate_community,
+    translate_grammar_expr, translate_option, translate_tile,
+};
 use crate::views;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -16,31 +20,23 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use unosim_ca::CHUNK_DIM;
+use unosim_core::TICKS_PER_YEAR;
 
 const STYLE_CSS: &str = include_str!("../assets/style.css");
-const APP_JS: &str = include_str!("../assets/app.js");
-
-#[derive(Debug, Deserialize, Default)]
-struct PageQuery {
-    year: Option<u32>,
-    mode: Option<String>,
-    category: Option<String>,
-    entity: Option<String>,
-}
+const FONT_JS: &str = include_str!("../assets/font5x7.js");
+const SIM90S_JS: &str = include_str!("../assets/sim90s.js");
 
 #[derive(Debug, Deserialize)]
 struct TileQuery {
     year: u32,
     x: u16,
     y: u16,
-    mode: Option<String>,
     run: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
 struct EntityQuery {
     year: Option<u32>,
-    mode: Option<String>,
     run: Option<String>,
 }
 
@@ -48,13 +44,6 @@ fn parse_run(s: Option<&str>) -> RunSlot {
     match s {
         Some("compare") => RunSlot::Compare,
         _ => RunSlot::Primary,
-    }
-}
-
-fn resolve_year(index: &RunIndex, requested: Option<u32>) -> u32 {
-    match requested {
-        Some(y) if index.years.contains(&y) => y,
-        _ => index.latest_year(),
     }
 }
 
@@ -67,204 +56,38 @@ fn resolve_optional_year(index: &RunIndex, requested: Option<u32>) -> Result<u32
 }
 
 async fn css_handler() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        STYLE_CSS,
-    )
+    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE_CSS)
 }
 
-async fn js_handler() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "application/javascript; charset=utf-8")],
-        APP_JS,
-    )
+async fn font_js_handler() -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "application/javascript; charset=utf-8")], FONT_JS)
 }
 
-async fn map_page(State(store): State<Arc<WorldStore>>, Query(q): Query<PageQuery>) -> Response {
-    let idx = store.primary();
-    let yr = resolve_year(idx, q.year);
-    let mode = TranslationMode::parse(q.mode.as_deref());
-    views::map_tab(idx, yr, mode, store.compare().is_some()).into_response()
+async fn sim90s_js_handler() -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "application/javascript; charset=utf-8")], SIM90S_JS)
 }
 
-async fn chronicle_page(State(store): State<Arc<WorldStore>>, Query(q): Query<PageQuery>) -> Response {
-    let idx = store.primary();
-    let yr = resolve_year(idx, q.year);
-    let mode = TranslationMode::parse(q.mode.as_deref());
-    let entries = synthesize_chronicle(idx);
-    views::chronicle_tab(
-        idx,
-        yr,
-        mode,
-        store.compare().is_some(),
-        &entries,
-        q.category.as_deref(),
-        q.entity.as_deref(),
-    )
-    .into_response()
+async fn desktop_page(State(store): State<Arc<WorldStore>>) -> impl IntoResponse {
+    views::desktop_shell(store.primary())
 }
 
-async fn network_page(State(store): State<Arc<WorldStore>>, Query(q): Query<PageQuery>) -> Response {
-    let idx = store.primary();
-    let yr = resolve_year(idx, q.year);
-    let mode = TranslationMode::parse(q.mode.as_deref());
-    let Ok(hyd) = store.get_year(RunSlot::Primary, yr) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let net = build_agent_network(idx, &hyd, yr);
-    views::network_tab(idx, yr, mode, store.compare().is_some(), &net).into_response()
-}
-
-async fn culture_page(State(store): State<Arc<WorldStore>>, Query(q): Query<PageQuery>) -> Response {
-    let idx = store.primary();
-    let yr = resolve_year(idx, q.year);
-    let mode = TranslationMode::parse(q.mode.as_deref());
-    let Ok(hyd) = store.get_year(RunSlot::Primary, yr) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let cult = build_culture_network(idx, &hyd, yr);
-    views::culture_tab(idx, yr, mode, store.compare().is_some(), &cult).into_response()
-}
-
-async fn lab_page(State(store): State<Arc<WorldStore>>, Query(q): Query<PageQuery>) -> Response {
-    let idx = store.primary();
-    let cmp = store.compare().map(|c| build_comparison(idx, c));
-    let yr = match q.year {
-        Some(y) => resolve_year(idx, Some(y)),
-        None => cmp
-            .as_ref()
-            .and_then(|c| c.aligned_years.last().copied())
-            .unwrap_or_else(|| idx.latest_year()),
-    };
-    let mode = TranslationMode::parse(q.mode.as_deref());
-    views::lab_tab(idx, yr, mode, cmp.as_ref()).into_response()
-}
-
-async fn partial_tile(State(store): State<Arc<WorldStore>>, Query(q): Query<TileQuery>) -> Response {
-    let slot = parse_run(q.run.as_deref());
-    let Some(idx) = store.index(slot) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    if (q.x as u32) >= idx.meta.grid_width || (q.y as u32) >= idx.meta.grid_height {
-        return (StatusCode::BAD_REQUEST, "tile coordinates out of bounds").into_response();
-    }
-    let Ok(hyd) = store.get_year(slot, q.year) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let w = hyd.width as usize;
-    let base = &hyd.base[(q.y as usize) * w + (q.x as usize)];
-    let dt = RunIndex::dynamic_tile(&hyd.dynamic.active_chunks, hyd.width, q.x, q.y);
-    let chunks_x = w / CHUNK_DIM;
-    let c_idx = ((q.y as usize) / CHUNK_DIM) * chunks_x + ((q.x as usize) / CHUNK_DIM);
-    let mark_count = hyd
-        .dynamic
-        .active_chunks
-        .get(c_idx)
-        .and_then(|o| o.as_ref())
-        .map(|ch| ch.marks.iter().filter(|m| m.x == q.x && m.y == q.y).count())
-        .unwrap_or(0);
-    let item_count = hyd
-        .dynamic
-        .chunks
-        .get(c_idx)
-        .map(|ch| ch.ground_items.iter().filter(|it| it.x == q.x && it.y == q.y).count())
-        .unwrap_or(0);
-    let mode = TranslationMode::parse(q.mode.as_deref());
-    views::tile_partial(q.x, q.y, base, dt, mark_count, item_count, mode).into_response()
-}
-
-async fn partial_agent(
-    State(store): State<Arc<WorldStore>>,
-    Path(agent_id): Path<u64>,
-    Query(q): Query<EntityQuery>,
-) -> Response {
-    let slot = parse_run(q.run.as_deref());
-    let Some(idx) = store.index(slot) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let Ok(yr) = resolve_optional_year(idx, q.year) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let Ok(hyd) = store.get_year(slot, yr) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let mode = TranslationMode::parse(q.mode.as_deref());
-    for ch in &hyd.dynamic.chunks {
-        for (i, h) in ch.hot.iter().enumerate() {
-            if h.alive && h.id.as_u64() == agent_id {
-                let path = idx.agent_paths.get(&agent_id).map(|v| v.as_slice()).unwrap_or(&[]);
-                let comms = idx
-                    .year_agents
-                    .get(&yr)
-                    .and_then(|v| v.iter().find(|a| a.id == agent_id))
-                    .map(|a| a.community_ids.as_slice())
-                    .unwrap_or(&[]);
-                return views::agent_partial(
-                    yr,
-                    h,
-                    &ch.cold[i],
-                    ch.held_matter[i].as_ref(),
-                    path,
-                    comms,
-                    mode,
-                )
-                .into_response();
-            }
-        }
-    }
-    StatusCode::NOT_FOUND.into_response()
-}
-
-async fn partial_community(
-    State(store): State<Arc<WorldStore>>,
-    Path(cid): Path<String>,
-    Query(q): Query<EntityQuery>,
-) -> Response {
-    let slot = parse_run(q.run.as_deref());
-    let Some(idx) = store.index(slot) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let Ok(yr) = resolve_optional_year(idx, q.year) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let mode = TranslationMode::parse(q.mode.as_deref());
-    let Some(cluster) = idx
-        .communities
-        .get(&yr)
-        .and_then(|list| list.iter().find(|c| c.id == cid))
-    else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let path = idx
-        .community_paths
-        .get(&cid)
-        .map(|v| v.as_slice())
-        .unwrap_or(&[]);
-    views::community_partial(cluster, path, mode).into_response()
-}
-
-async fn partial_assembly(
-    State(store): State<Arc<WorldStore>>,
-    Path(aid): Path<u64>,
-    Query(q): Query<EntityQuery>,
-) -> Response {
-    let slot = parse_run(q.run.as_deref());
-    let Some(idx) = store.index(slot) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let Ok(yr) = resolve_optional_year(idx, q.year) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let Ok(hyd) = store.get_year(slot, yr) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let mode = TranslationMode::parse(q.mode.as_deref());
-    for (id, asm) in hyd.dynamic.assemblies.iter() {
-        if id.as_u64() == aid {
-            return views::assembly_partial(asm, mode).into_response();
-        }
-    }
-    StatusCode::NOT_FOUND.into_response()
+#[derive(Serialize)]
+struct YearSummaryPoint {
+    year: u32,
+    population: usize,
+    births: u64,
+    deaths: u64,
+    live_assemblies: usize,
+    mean_mass_kg: f32,
+    mean_thermal_pref_c: f32,
+    mean_homeothermy: f32,
+    mean_affiliation: f32,
+    repro_counts: [u32; 4],
+    max_temp_c: f32,
+    peak_pathogen: f32,
+    dialect_divergence: f32,
+    options_active: usize,
+    grammar_nodes: usize,
 }
 
 #[derive(Serialize)]
@@ -272,22 +95,56 @@ struct MetaResponse {
     width: u32,
     height: u32,
     tile_meters: f32,
+    world_seed: u64,
     years: Vec<u32>,
+    compare_years: Vec<u32>,
     has_compare: bool,
     has_exact_lineage: bool,
     has_localized_peaks: bool,
+    repro_cmd_primary: String,
+    series: Vec<YearSummaryPoint>,
 }
 
 async fn api_meta(State(store): State<Arc<WorldStore>>) -> impl IntoResponse {
     let idx = store.primary();
+    let series: Vec<YearSummaryPoint> = idx
+        .years
+        .iter()
+        .filter_map(|&yr| {
+            idx.summaries.get(&yr).map(|s| YearSummaryPoint {
+                year: yr,
+                population: s.population,
+                births: s.total_births,
+                deaths: s.total_deaths,
+                live_assemblies: s.live_assemblies,
+                mean_mass_kg: s.mean_body_mass_kg,
+                mean_thermal_pref_c: s.mean_thermal_pref_c,
+                mean_homeothermy: s.mean_homeothermy,
+                mean_affiliation: s.mean_affiliation_polarity,
+                repro_counts: s.repro_counts,
+                max_temp_c: s.max_temp_c,
+                peak_pathogen: s.peak_pathogen_load,
+                dialect_divergence: s.mean_dialect_divergence,
+                options_active: s.distinct_options_active,
+                grammar_nodes: s.grammar_nodes_total,
+            })
+        })
+        .collect();
+    let compare_years = store.compare().map(|c| c.years.clone()).unwrap_or_default();
+    let repro_cmd_primary =
+        format_repro_command(&idx.meta, idx.latest_year().max(1), "world.sqlite");
     Json(MetaResponse {
         width: idx.meta.grid_width,
         height: idx.meta.grid_height,
         tile_meters: idx.meta.tile_meters,
+        world_seed: idx.meta.world_seed,
         years: idx.years.clone(),
+        compare_years,
         has_compare: store.compare().is_some(),
         has_exact_lineage: idx.has_exact_lineage,
         has_localized_peaks: idx.has_localized_peaks,
+        repro_cmd_primary,
+        series,
     })
 }
 
@@ -316,9 +173,12 @@ async fn api_raster(
 #[derive(Serialize)]
 struct OverlayAgent {
     id: u64,
+    handle: String,
     x: u16,
     y: u16,
     endo: f32,
+    loco: u8,
+    mass: f32,
 }
 
 #[derive(Serialize)]
@@ -327,6 +187,7 @@ struct OverlayAssembly {
     x: f32,
     y: f32,
     nodes: usize,
+    hollow: bool,
 }
 
 #[derive(Serialize)]
@@ -366,9 +227,12 @@ async fn api_overlay(
             list.iter()
                 .map(|a| OverlayAgent {
                     id: a.id,
+                    handle: format_agent_handle(a.id),
                     x: a.x,
                     y: a.y,
                     endo: a.homeothermy,
+                    loco: a.loco_mode as u8,
+                    mass: a.body_mass_kg,
                 })
                 .collect()
         })
@@ -383,6 +247,7 @@ async fn api_overlay(
                     x: a.x_m / tm,
                     y: a.y_m / tm,
                     nodes: a.node_count,
+                    hollow: a.has_hollow,
                 })
                 .collect()
         })
@@ -441,24 +306,468 @@ async fn api_culture(
     Json(build_culture_network(idx, &hyd, year)).into_response()
 }
 
+async fn api_chronicle(State(store): State<Arc<WorldStore>>) -> impl IntoResponse {
+    let entries = synthesize_chronicle(store.primary());
+    Json(entries)
+}
+
+#[derive(Serialize)]
+struct LabResponse {
+    has_compare: bool,
+    repro_cmd_primary: String,
+    compare: Option<ComparePayload>,
+}
+
+async fn api_lab(State(store): State<Arc<WorldStore>>) -> impl IntoResponse {
+    let idx = store.primary();
+    let repro_cmd_primary =
+        format_repro_command(&idx.meta, idx.latest_year().max(1), "world.sqlite");
+    let compare = store.compare().map(|c| build_comparison(idx, c));
+    Json(LabResponse {
+        has_compare: compare.is_some(),
+        repro_cmd_primary,
+        compare,
+    })
+}
+
+#[derive(Serialize)]
+struct InspectorLink {
+    label: String,
+    kind: &'static str,
+    target: String,
+}
+
+#[derive(Serialize)]
+struct InspectorGlyph {
+    bits: u64,
+    bits_hex: String,
+    hex: String,
+    rule: String,
+}
+
+#[derive(Serialize)]
+struct BlueprintNode {
+    idx: usize,
+    mass_kg: f32,
+    temp_c: f32,
+    hollow: bool,
+    has_fluid: bool,
+    bond: &'static str,
+}
+
+#[derive(Serialize)]
+struct BlueprintJoint {
+    a: u8,
+    b: u8,
+    kind: &'static str,
+    snapped: bool,
+}
+
+#[derive(Serialize)]
+struct InspectorPayload {
+    kind: &'static str,
+    title: String,
+    subtitle: String,
+    text: TranslatedBlock,
+    stats: Vec<(String, String)>,
+    items: Vec<String>,
+    links: Vec<InspectorLink>,
+    path: Vec<(u32, f32, f32)>,
+    glyphs: Vec<InspectorGlyph>,
+    blueprint_nodes: Vec<BlueprintNode>,
+    blueprint_joints: Vec<BlueprintJoint>,
+}
+
+async fn api_tile(State(store): State<Arc<WorldStore>>, Query(q): Query<TileQuery>) -> Response {
+    let slot = parse_run(q.run.as_deref());
+    let Some(idx) = store.index(slot) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if (q.x as u32) >= idx.meta.grid_width || (q.y as u32) >= idx.meta.grid_height {
+        return (StatusCode::BAD_REQUEST, "tile coordinates out of bounds").into_response();
+    }
+    let Ok(hyd) = store.get_year(slot, q.year) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let w = hyd.width as usize;
+    let Some(base) = hyd.base.get((q.y as usize) * w + (q.x as usize)) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let dt = RunIndex::dynamic_tile(&hyd.dynamic.active_chunks, hyd.width, q.x, q.y);
+    let chunks_x = w / CHUNK_DIM;
+    let c_idx = ((q.y as usize) / CHUNK_DIM) * chunks_x + ((q.x as usize) / CHUNK_DIM);
+    let mark_count = hyd
+        .dynamic
+        .active_chunks
+        .get(c_idx)
+        .and_then(|o| o.as_ref())
+        .map(|ch| ch.marks.iter().filter(|m| m.x == q.x && m.y == q.y).count())
+        .unwrap_or(0);
+    let item_count = hyd
+        .dynamic
+        .chunks
+        .get(c_idx)
+        .map(|ch| ch.ground_items.iter().filter(|it| it.x == q.x && it.y == q.y).count())
+        .unwrap_or(0);
+    let text = translate_tile(q.x, q.y, base, dt, mark_count, item_count);
+    let eff_elev = base.elevation_m + dt.map(|d| d.elevation_delta_m).unwrap_or(0.0);
+    let temp = dt.map(|d| d.temperature_c).unwrap_or(base.temperature_mean_c);
+    let flora = dt.map(|d| d.flora_kcal).unwrap_or_else(|| {
+        if base.elevation_m > 0.0 && base.elevation_m < 195.0 {
+            (base.soil_npk * base.surface_moisture * 4800.0).clamp(0.0, 5500.0)
+        } else {
+            0.0
+        }
+    });
+    let stats = vec![
+        ("ELEV".into(), format!("{eff_elev:.1} m")),
+        ("TEMP".into(), format!("{temp:.1} C")),
+        ("FLORA".into(), format!("{flora:.0} kcal")),
+        ("RIVER Q".into(), format!("{:.1}", base.river_discharge)),
+        ("MARKS".into(), mark_count.to_string()),
+        ("ITEMS".into(), item_count.to_string()),
+    ];
+    let items: Vec<String> = base
+        .strata_layers
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| format!("L{i}: {}", stratum_name(s)))
+        .collect();
+    Json(InspectorPayload {
+        kind: "tile",
+        title: format!("TILE ({}, {})", q.x, q.y),
+        subtitle: format!("YEAR {} · BASIN {}", q.year, base.basin_id),
+        text,
+        stats,
+        items,
+        links: Vec::new(),
+        path: Vec::new(),
+        glyphs: Vec::new(),
+        blueprint_nodes: Vec::new(),
+        blueprint_joints: Vec::new(),
+    })
+    .into_response()
+}
+
+async fn api_agent(
+    State(store): State<Arc<WorldStore>>,
+    Path(agent_id): Path<u64>,
+    Query(q): Query<EntityQuery>,
+) -> Response {
+    let slot = parse_run(q.run.as_deref());
+    let Some(idx) = store.index(slot) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(yr) = resolve_optional_year(idx, q.year) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(hyd) = store.get_year(slot, yr) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    for ch in &hyd.dynamic.chunks {
+        for (i, h) in ch.hot.iter().enumerate() {
+            if h.alive && h.id.as_u64() == agent_id {
+                let cold = &ch.cold[i];
+                let path_raw = idx.agent_paths.get(&agent_id).map(|v| v.as_slice()).unwrap_or(&[]);
+                let rec = idx
+                    .year_agents
+                    .get(&yr)
+                    .and_then(|v| v.iter().find(|a| a.id == agent_id));
+                let comms = rec.map(|a| a.community_ids.as_slice()).unwrap_or(&[]);
+                let text = translate_agent(
+                    yr,
+                    h,
+                    cold,
+                    ch.held_matter[i].as_ref(),
+                    path_raw,
+                    comms,
+                );
+                let g = &cold.genome;
+                let age_y = (h.age_ticks as f32) / (TICKS_PER_YEAR as f32);
+                let stats = vec![
+                    ("AGE".into(), format!("{age_y:.1} yr")),
+                    ("MASS".into(), format!("{:.1} kg", g.body_mass_kg())),
+                    ("ENERGY".into(), format!("{:.0}/{:.0}", h.energy_kcal, g.energy_capacity_kcal())),
+                    ("HYDRATION".into(), format!("{:.0}%", h.hydration * 100.0)),
+                    ("INTEGRITY".into(), format!("{:.0}%", h.tissue_integrity * 100.0)),
+                    ("THERMO".into(), format!("{:.2}", g.thermoregulation_homeothermy())),
+                    ("AFFIL".into(), format!("{:+.2}", g.affiliation_polarity())),
+                    ("PATHOGEN".into(), format!("{:.2}", h.pathogen_load)),
+                ];
+                let mut links = Vec::new();
+                for c in comms {
+                    links.push(InspectorLink {
+                        label: format!("GROUP {c}"),
+                        kind: "community",
+                        target: c.clone(),
+                    });
+                }
+                if let Some(r) = rec {
+                    if let Some(pa) = r.parent_a {
+                        links.push(InspectorLink {
+                            label: format!("PARENT {}", format_agent_handle(pa)),
+                            kind: "agent",
+                            target: pa.to_string(),
+                        });
+                    }
+                    if let Some(pb) = r.parent_b {
+                        links.push(InspectorLink {
+                            label: format!("CO-PAR {}", format_agent_handle(pb)),
+                            kind: "agent",
+                            target: pb.to_string(),
+                        });
+                    }
+                }
+                for tm in cold.tom_models.iter().filter(|m| m.occupied).take(6) {
+                    if let Some(peer) = tm.agent {
+                        let pid = peer.as_u64();
+                        links.push(InspectorLink {
+                            label: format!("{} ({:+.2})", format_agent_handle(pid), tm.valence_ema),
+                            kind: "agent",
+                            target: pid.to_string(),
+                        });
+                    }
+                }
+                let mut opts: Vec<_> = cold.options.iter().filter(|o| o.occupied).collect();
+                opts.sort_by(|a, b| {
+                    b.distinct_prim_count()
+                        .cmp(&a.distinct_prim_count())
+                        .then_with(|| b.uses.cmp(&a.uses))
+                });
+                let mut items: Vec<String> = opts
+                    .into_iter()
+                    .take(6)
+                    .map(|o| {
+                        let len = (o.step_len as usize).clamp(1, 8);
+                        let seq = o.steps[..len]
+                            .iter()
+                            .map(|s| motor_name(s.prim))
+                            .collect::<Vec<_>>()
+                            .join(" -> ");
+                        format!("[{}x] {}", o.uses, seq)
+                    })
+                    .collect();
+                for ep in cold.episodes.iter().rev().filter(|e| e.occupied).take(3) {
+                    items.push(format!(
+                        "MEM T{}: {} @({},{}) d={:+.2}",
+                        ep.tick,
+                        motor_name(unosim_mind::MotorPrim::from_u8(ep.motor_prim)),
+                        ep.location.x,
+                        ep.location.y,
+                        ep.homeo_delta
+                    ));
+                }
+                let glyphs: Vec<InspectorGlyph> = cold
+                    .lexicon
+                    .iter()
+                    .filter(|l| l.occupied)
+                    .take(8)
+                    .map(|l| InspectorGlyph {
+                        bits: l.symbol_bits,
+                        bits_hex: format!("{:016X}", l.symbol_bits),
+                        hex: format_symbol_hex(l.symbol_bits),
+                        rule: translate_grammar_expr(&cold.grammar, l.expr_idx, 0),
+                    })
+                    .collect();
+                let path: Vec<(u32, f32, f32)> = path_raw
+                    .iter()
+                    .map(|&(y, x, py)| (y, x as f32, py as f32))
+                    .collect();
+                let _ = translate_option;
+                return Json(InspectorPayload {
+                    kind: "agent",
+                    title: format!("ORGANISM {}", format_agent_handle(agent_id)),
+                    subtitle: format!("YEAR {} · POS ({}, {}) · ID #{}", yr, h.x, h.y, agent_id),
+                    text,
+                    stats,
+                    items,
+                    links,
+                    path,
+                    glyphs,
+                    blueprint_nodes: Vec::new(),
+                    blueprint_joints: Vec::new(),
+                })
+                .into_response();
+            }
+        }
+    }
+    StatusCode::NOT_FOUND.into_response()
+}
+
+async fn api_community(
+    State(store): State<Arc<WorldStore>>,
+    Path(cid): Path<String>,
+    Query(q): Query<EntityQuery>,
+) -> Response {
+    let slot = parse_run(q.run.as_deref());
+    let Some(idx) = store.index(slot) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(yr) = resolve_optional_year(idx, q.year) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(cluster) = idx
+        .communities
+        .get(&yr)
+        .and_then(|list| list.iter().find(|c| c.id == cid))
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let path_raw = idx.community_paths.get(&cid).map(|v| v.as_slice()).unwrap_or(&[]);
+    let text = translate_community(cluster, path_raw);
+    let stats = vec![
+        ("LAYER".into(), cluster.layer.key().to_uppercase()),
+        ("MEMBERS".into(), cluster.members.len().to_string()),
+        ("AVG MASS".into(), format!("{:.1} kg", cluster.mean_mass_kg)),
+        ("THERMO".into(), format!("{:.2}", cluster.mean_homeothermy)),
+        ("AFFIL".into(), format!("{:+.2}", cluster.mean_affiliation)),
+        (
+            "REPRO".into(),
+            format!(
+                "A:{} H:{} M:{} B:{}",
+                cluster.repro_counts[0],
+                cluster.repro_counts[1],
+                cluster.repro_counts[2],
+                cluster.repro_counts[3]
+            ),
+        ),
+    ];
+    let links: Vec<InspectorLink> = cluster
+        .members
+        .iter()
+        .take(18)
+        .map(|&m| InspectorLink {
+            label: format_agent_handle(m),
+            kind: "agent",
+            target: m.to_string(),
+        })
+        .collect();
+    let path: Vec<(u32, f32, f32)> = path_raw.iter().map(|&(y, x, py, _)| (y, x, py)).collect();
+    Json(InspectorPayload {
+        kind: "community",
+        title: format!("GROUP {}", cluster.id),
+        subtitle: format!(
+            "YEAR {} · {} · ({:.0}, {:.0})",
+            cluster.year,
+            cluster.layer.label(),
+            cluster.centroid.0,
+            cluster.centroid.1
+        ),
+        text,
+        stats,
+        items: Vec::new(),
+        links,
+        path,
+        glyphs: Vec::new(),
+        blueprint_nodes: Vec::new(),
+        blueprint_joints: Vec::new(),
+    })
+    .into_response()
+}
+
+async fn api_assembly(
+    State(store): State<Arc<WorldStore>>,
+    Path(aid): Path<u64>,
+    Query(q): Query<EntityQuery>,
+) -> Response {
+    let slot = parse_run(q.run.as_deref());
+    let Some(idx) = store.index(slot) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(yr) = resolve_optional_year(idx, q.year) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(hyd) = store.get_year(slot, yr) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    for (id, asm) in hyd.dynamic.assemblies.iter() {
+        if id.as_u64() == aid {
+            let text = translate_assembly(asm);
+            let max_t = asm
+                .nodes
+                .iter()
+                .map(|n| n.temp_k - 273.15)
+                .fold(20.0_f32, f32::max);
+            let stats = vec![
+                ("NODES".into(), asm.nodes.len().to_string()),
+                ("JOINTS".into(), asm.joints.len().to_string()),
+                ("MASS".into(), format!("{:.2} kg", asm.cache.total_mass_kg)),
+                ("MAX T".into(), format!("{max_t:.1} C")),
+                ("EMF".into(), format!("{:.2} V", asm.cache.open_circuit_emf_v)),
+                ("CURRENT".into(), format!("{:.2} A", asm.circuit_current_a)),
+            ];
+            let blueprint_nodes: Vec<BlueprintNode> = asm
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(i, n)| BlueprintNode {
+                    idx: i,
+                    mass_kg: n.comp.total_grams() * 0.001,
+                    temp_c: n.temp_k - 273.15,
+                    hollow: n.geom.hollowness > 0.35,
+                    has_fluid: n.cavity_fluid.total_grams() > 1.0,
+                    bond: match n.comp.bond {
+                        unosim_ca::BondPhase::Metallic => "metal",
+                        unosim_ca::BondPhase::CovalentNetwork => "stone",
+                        unosim_ca::BondPhase::MolecularOrg => "organic",
+                        unosim_ca::BondPhase::IonicBrine => "brine",
+                        unosim_ca::BondPhase::Gas => "gas",
+                    },
+                })
+                .collect();
+            let blueprint_joints: Vec<BlueprintJoint> = asm
+                .joints
+                .iter()
+                .map(|j| BlueprintJoint {
+                    a: j.a,
+                    b: j.b,
+                    kind: match j.kind {
+                        unosim_ca::JointKind::Rigid => "rigid",
+                        unosim_ca::JointKind::AxleHinge => "axle",
+                        unosim_ca::JointKind::FlexibleTether => "tether",
+                        unosim_ca::JointKind::SealedCavity => "sealed",
+                        unosim_ca::JointKind::ConductiveTouch => "wire",
+                        unosim_ca::JointKind::CompliantGap => "gap",
+                    },
+                    snapped: j.snapped,
+                })
+                .collect();
+            return Json(InspectorPayload {
+                kind: "assembly",
+                title: format!("ASSEMBLY #{aid}"),
+                subtitle: format!("YEAR {} · ({:.0}m, {:.0}m)", yr, asm.x_m, asm.y_m),
+                text,
+                stats,
+                items: Vec::new(),
+                links: Vec::new(),
+                path: Vec::new(),
+                glyphs: Vec::new(),
+                blueprint_nodes,
+                blueprint_joints,
+            })
+            .into_response();
+        }
+    }
+    StatusCode::NOT_FOUND.into_response()
+}
+
 pub fn build_router(store: Arc<WorldStore>) -> Router {
     Router::new()
-        .route("/", get(map_page))
-        .route("/chronicle", get(chronicle_page))
-        .route("/network", get(network_page))
-        .route("/culture", get(culture_page))
-        .route("/lab", get(lab_page))
-        .route("/partial/tile", get(partial_tile))
-        .route("/partial/agent/:id", get(partial_agent))
-        .route("/partial/community/:cid", get(partial_community))
-        .route("/partial/assembly/:aid", get(partial_assembly))
+        .route("/", get(desktop_page))
         .route("/api/meta", get(api_meta))
         .route("/api/year/:year/raster/:layer", get(api_raster))
         .route("/api/year/:year/overlay", get(api_overlay))
         .route("/api/network/:year", get(api_network))
         .route("/api/culture/:year", get(api_culture))
+        .route("/api/chronicle", get(api_chronicle))
+        .route("/api/lab", get(api_lab))
+        .route("/api/tile", get(api_tile))
+        .route("/api/agent/:id", get(api_agent))
+        .route("/api/community/:cid", get(api_community))
+        .route("/api/assembly/:aid", get(api_assembly))
         .route("/assets/style.css", get(css_handler))
-        .route("/assets/app.js", get(js_handler))
+        .route("/assets/font5x7.js", get(font_js_handler))
+        .route("/assets/sim90s.js", get(sim90s_js_handler))
         .with_state(store)
 }
 
@@ -512,11 +821,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn server_renders_all_5_maud_tabs_partials_rasters_and_rejects_oob_cleanly() {
+    async fn server_serves_1990s_canvas_shell_all_json_apis_rasters_and_rejects_oob_cleanly() {
         let path_a = std::env::temp_dir().join(format!("unosim_srv_a_{}.sqlite", std::process::id()));
         let path_b = std::env::temp_dir().join(format!("unosim_srv_b_{}.sqlite", std::process::id()));
-        let _ = std::fs::remove_file(&path_a);
-        let _ = std::fs::remove_file(&path_b);
         let _ = run_sweep_to_archive(ProfileConfig::research_default(42, 64), 2, 30, false, &path_a, |_, _| {})
             .expect("sweep a");
         let mut cfg_b = ProfileConfig::research_default(42, 64);
@@ -545,58 +852,51 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
 
-        for route in ["/", "/chronicle", "/network", "/culture", "/lab"] {
-            let (status, body) = http_get(addr, route).await;
-            assert_eq!(status, 200, "route {route}");
-            assert!(body.contains("<!DOCTYPE html>"));
-            assert!(
-                !body.contains("src=\"http") && !body.contains("href=\"http"),
-                "zero external CDNs on {route}"
-            );
+        let (st_root, body) = http_get(addr, "/").await;
+        assert_eq!(st_root, 200);
+        assert!(body.contains("<!DOCTYPE html>"));
+        assert!(body.contains("id=\"screen\""));
+        assert!(body.contains("/assets/font5x7.js"));
+        assert!(body.contains("/assets/sim90s.js"));
+        assert!(!body.contains("src=\"http") && !body.contains("href=\"http"));
+
+        for route in [
+            "/assets/style.css",
+            "/assets/font5x7.js",
+            "/assets/sim90s.js",
+            "/api/meta",
+            "/api/chronicle",
+            "/api/lab",
+            "/api/year/1/overlay",
+            "/api/year/1/overlay?run=compare",
+            "/api/network/1",
+            "/api/culture/1",
+            "/api/tile?year=1&x=10&y=10",
+        ] {
+            let (st, _) = http_get(addr, route).await;
+            assert_eq!(st, 200, "route {route}");
         }
-        // Lab tab defaults to latest aligned year (1, not 2) and includes SVG divergence curves
-        let (_, lab_body) = http_get(addr, "/lab").await;
-        assert!(lab_body.contains("data-year=\"1\""), "Lab must default to latest aligned year 1 on 2y vs 1y mismatch");
-        assert!(lab_body.contains("Overlaid Divergence Curves"), "Lab must render SVG divergence curves");
-        assert!(lab_body.contains("chart-svg"), "Lab must include SVG charts");
-
-        // Culture tab has search box
-        let (_, cult_body) = http_get(addr, "/culture").await;
-        assert!(cult_body.contains("id=\"culture-search\""));
-
-        // API endpoints (primary + compare)
-        assert_eq!(http_get(addr, "/api/meta").await.0, 200);
-        assert_eq!(http_get(addr, "/api/year/1/overlay").await.0, 200);
-        assert_eq!(http_get(addr, "/api/year/1/overlay?run=compare").await.0, 200);
-        assert_eq!(http_get(addr, "/api/year/2/raster/terrain?run=compare").await.0, 404);
-        assert_eq!(http_get(addr, "/api/network/1").await.0, 200);
-        assert_eq!(http_get(addr, "/api/culture/1").await.0, 200);
 
         let (st_r, bytes_r) = http_get_bytes(addr, "/api/year/1/raster/terrain").await;
         assert_eq!(st_r, 200);
         assert_eq!(bytes_r.len(), 64 * 64 * 4);
-
-        // Entity partials: valid + unknown year 404 + unknown ID 404
-        assert_eq!(http_get(addr, "/partial/tile?year=1&x=10&y=10").await.0, 200);
-        assert!(matches!(
-            http_get(addr, "/partial/tile?year=1&x=9999&y=9999").await.0,
-            400 | 404
-        ));
+        assert_eq!(http_get(addr, "/api/year/2/raster/terrain?run=compare").await.0, 404);
+        assert!(matches!(http_get(addr, "/api/tile?year=1&x=9999&y=9999").await.0, 400 | 404));
         if let Some(aid) = sample_agent {
-            assert_eq!(http_get(addr, &format!("/partial/agent/{aid}?year=0")).await.0, 200);
-            assert_eq!(http_get(addr, &format!("/partial/agent/{aid}?year=9999")).await.0, 404);
+            assert_eq!(http_get(addr, &format!("/api/agent/{aid}?year=0")).await.0, 200);
+            assert_eq!(http_get(addr, &format!("/api/agent/{aid}?year=9999")).await.0, 404);
         }
         if let Some(cid) = sample_comm {
-            assert_eq!(http_get(addr, &format!("/partial/community/{cid}?year=0")).await.0, 200);
-            assert_eq!(http_get(addr, &format!("/partial/community/{cid}?year=9999")).await.0, 404);
+            assert_eq!(http_get(addr, &format!("/api/community/{cid}?year=0")).await.0, 200);
+            assert_eq!(http_get(addr, &format!("/api/community/{cid}?year=9999")).await.0, 404);
         }
         if let Some(asmid) = sample_asm {
-            assert_eq!(http_get(addr, &format!("/partial/assembly/{asmid}?year=1")).await.0, 200);
-            assert_eq!(http_get(addr, &format!("/partial/assembly/{asmid}?year=9999")).await.0, 404);
+            assert_eq!(http_get(addr, &format!("/api/assembly/{asmid}?year=1")).await.0, 200);
+            assert_eq!(http_get(addr, &format!("/api/assembly/{asmid}?year=9999")).await.0, 404);
         }
-        assert_eq!(http_get(addr, "/partial/agent/999999999?year=0").await.0, 404);
-        assert_eq!(http_get(addr, "/partial/assembly/999999999?year=1").await.0, 404);
-        assert_eq!(http_get(addr, "/partial/community/NO_SUCH?year=0").await.0, 404);
+        assert_eq!(http_get(addr, "/api/agent/999999999?year=0").await.0, 404);
+        assert_eq!(http_get(addr, "/api/assembly/999999999?year=1").await.0, 404);
+        assert_eq!(http_get(addr, "/api/community/NO_SUCH?year=0").await.0, 404);
         assert_eq!(http_get(addr, "/api/year/999/raster/terrain").await.0, 404);
         assert_eq!(http_get(addr, "/api/year/1/raster/nonexistent").await.0, 400);
 
@@ -608,8 +908,6 @@ mod tests {
     #[tokio::test]
     async fn server_handles_extinct_zero_population_archive_cleanly() {
         let path = std::env::temp_dir().join(format!("unosim_srv_extinct_{}.sqlite", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        // 0 initial agents guarantees population == 0 across Y0 and Y1
         let _ = run_sweep_to_archive(ProfileConfig::research_default(42, 64), 1, 0, false, &path, |_, _| {})
             .expect("extinct sweep");
         let store = Arc::new(WorldStore::open(&path, None).expect("open extinct"));
@@ -622,16 +920,14 @@ mod tests {
 
         for route in [
             "/",
-            "/chronicle",
-            "/network",
-            "/culture",
-            "/lab",
             "/api/meta",
+            "/api/chronicle",
+            "/api/lab",
             "/api/year/1/overlay",
             "/api/year/1/raster/terrain",
             "/api/network/1",
             "/api/culture/1",
-            "/partial/tile?year=1&x=10&y=10",
+            "/api/tile?year=1&x=10&y=10",
         ] {
             let (status, _) = http_get(addr, route).await;
             assert_eq!(status, 200, "extinct route {route}");
