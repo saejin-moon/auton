@@ -1,7 +1,7 @@
 //! Localhost-only `axum` HTTP server powering the 1990s pure-canvas `unosim-translate` desktop:
 //! minimal `<canvas>` shell, binary RGBA cartographic rasters, and structured JSON endpoints.
 
-use crate::cluster::cluster_color;
+use crate::cluster::{CommunityLayer, cluster_color};
 use crate::compare::{ComparePayload, build_comparison, format_repro_command};
 use crate::graphs::{build_agent_network, build_culture_network};
 use crate::index::RunIndex;
@@ -19,6 +19,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use unosim_ca::CHUNK_DIM;
 use unosim_core::TICKS_PER_YEAR;
@@ -179,7 +180,7 @@ async fn api_raster(
 }
 
 #[derive(Serialize)]
-struct OverlayAgent {
+struct OverlayAgent<'a> {
     id: u64,
     handle: String,
     x: u16,
@@ -187,6 +188,18 @@ struct OverlayAgent {
     endo: f32,
     loco: u8,
     mass: f32,
+    social_id: &'a str,
+    dialect_id: &'a str,
+}
+
+#[derive(Serialize)]
+struct OverlaySocialLink {
+    x1: u16,
+    y1: u16,
+    x2: u16,
+    y2: u16,
+    w: f32,
+    color_hex: &'static str,
 }
 
 #[derive(Serialize)]
@@ -212,9 +225,10 @@ struct OverlayCommunity<'a> {
 #[derive(Serialize)]
 struct OverlayResponse<'a> {
     year: u32,
-    agents: Vec<OverlayAgent>,
+    agents: Vec<OverlayAgent<'a>>,
     assemblies: Vec<OverlayAssembly>,
     communities: Vec<OverlayCommunity<'a>>,
+    social_links: Vec<OverlaySocialLink>,
 }
 
 async fn api_overlay(
@@ -230,23 +244,37 @@ async fn api_overlay(
         return StatusCode::NOT_FOUND.into_response();
     }
     let tm = idx.meta.tile_meters.max(1.0);
-    let agents: Vec<OverlayAgent> = idx
-        .year_agents
-        .get(&year)
-        .map(|list| {
-            list.iter()
-                .map(|a| OverlayAgent {
-                    id: a.id,
-                    handle: format_agent_handle(a.id),
-                    x: a.x,
-                    y: a.y,
-                    endo: a.homeothermy,
-                    loco: a.loco_mode as u8,
-                    mass: a.body_mass_kg,
-                })
-                .collect()
+    let agents_raw = idx.year_agents.get(&year).map(|v| v.as_slice()).unwrap_or(&[]);
+    let mut agent_by_id: BTreeMap<u64, (u16, u16, &str)> = BTreeMap::new();
+    let agents: Vec<OverlayAgent> = agents_raw
+        .iter()
+        .map(|a| {
+            let social_id = a
+                .community_ids
+                .iter()
+                .find(|c| c.starts_with("C-S"))
+                .map(|s| s.as_str())
+                .unwrap_or("");
+            let dialect_id = a
+                .community_ids
+                .iter()
+                .find(|c| c.starts_with("C-D"))
+                .map(|s| s.as_str())
+                .unwrap_or("");
+            agent_by_id.insert(a.id, (a.x, a.y, social_id));
+            OverlayAgent {
+                id: a.id,
+                handle: format_agent_handle(a.id),
+                x: a.x,
+                y: a.y,
+                endo: a.homeothermy,
+                loco: a.loco_mode as u8,
+                mass: a.body_mass_kg,
+                social_id,
+                dialect_id,
+            }
         })
-        .unwrap_or_default();
+        .collect();
     let assemblies: Vec<OverlayAssembly> = idx
         .year_assemblies
         .get(&year)
@@ -279,11 +307,55 @@ async fn api_overlay(
                 .collect()
         })
         .unwrap_or_default();
+
+    // Strongest spatially separated social-bond trust arcs (`dist >= 2`, cell-deduped, capped at 360)
+    // so Social Bonds render as readable inter-valley bond webs rather than continent-wide polygon sheets.
+    let mut cand_links: Vec<(f32, u16, u16, u16, u16, &'static str)> = Vec::new();
+    if let Some(tom_edges) = idx.year_tom_edges.get(&year) {
+        for &(a, b, w) in tom_edges {
+            let (Some(&(x1, y1, sa)), Some(&(x2, y2, sb))) =
+                (agent_by_id.get(&a), agent_by_id.get(&b))
+            else {
+                continue;
+            };
+            let dx = x1 as f32 - x2 as f32;
+            let dy = y1 as f32 - y2 as f32;
+            if dx * dx + dy * dy < 4.0 {
+                continue;
+            }
+            let fid = if !sa.is_empty() { sa } else { sb };
+            let col = if fid.is_empty() { "#44ffff" } else { cluster_color(fid).1 };
+            cand_links.push((w, x1, y1, x2, y2, col));
+        }
+    }
+    cand_links.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| (a.1, a.2).cmp(&(b.1, b.2))));
+    let mut seen_cells: BTreeSet<((u16, u16), (u16, u16), &str)> = BTreeSet::new();
+    let mut social_links: Vec<OverlaySocialLink> = Vec::new();
+    for (w, x1, y1, x2, y2, col) in cand_links {
+        let c1 = (x1 / 3, y1 / 3);
+        let c2 = (x2 / 3, y2 / 3);
+        let pair = if c1 <= c2 { (c1, c2, col) } else { (c2, c1, col) };
+        if seen_cells.insert(pair) {
+            social_links.push(OverlaySocialLink {
+                x1,
+                y1,
+                x2,
+                y2,
+                w,
+                color_hex: col,
+            });
+            if social_links.len() >= 360 {
+                break;
+            }
+        }
+    }
+
     Json(OverlayResponse {
         year,
         agents,
         assemblies,
         communities,
+        social_links,
     })
     .into_response()
 }
@@ -431,13 +503,40 @@ async fn api_tile(State(store): State<Arc<WorldStore>>, Query(q): Query<TileQuer
             0.0
         }
     });
+    // Detect nearby cultural (<=14 tiles) and spatial co-habitation (<=12 tiles) communities around (q.x, q.y)
+    let mut near_dialects: BTreeMap<String, usize> = BTreeMap::new();
+    let mut near_spatial: BTreeSet<String> = BTreeSet::new();
+    if let Some(agents) = idx.year_agents.get(&q.year) {
+        for a in agents {
+            let dx = a.x as f32 - q.x as f32;
+            let dy = a.y as f32 - q.y as f32;
+            let d2 = dx * dx + dy * dy;
+            if d2 <= 196.0 {
+                for cid in &a.community_ids {
+                    if cid.starts_with("C-D") {
+                        *near_dialects.entry(cid.clone()).or_insert(0) += 1;
+                    } else if d2 <= 144.0 && cid.starts_with("C-P") {
+                        near_spatial.insert(cid.clone());
+                    }
+                }
+            }
+        }
+    }
+    let mut d_ranked: Vec<(usize, String)> = near_dialects.into_iter().map(|(c, cnt)| (cnt, c)).collect();
+    d_ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let culture_summary = if d_ranked.is_empty() {
+        "wilderness".to_string()
+    } else {
+        d_ranked.iter().take(2).map(|(_, c)| c.as_str()).collect::<Vec<_>>().join(" + ")
+    };
+
     let stats = vec![
         ("ELEV".into(), format!("{eff_elev:.1} m")),
         ("TEMP".into(), format!("{temp:.1} C")),
         ("FLORA".into(), format!("{flora:.0} kcal")),
         ("RIVER Q".into(), format!("{:.1}", base.river_discharge)),
-        ("MARKS".into(), mark_count.to_string()),
-        ("ITEMS".into(), item_count.to_string()),
+        ("CULTURE".into(), culture_summary),
+        ("MARKS/ITEMS".into(), format!("{mark_count}/{item_count}")),
     ];
     let items: Vec<String> = base
         .strata_layers
@@ -445,6 +544,22 @@ async fn api_tile(State(store): State<Arc<WorldStore>>, Query(q): Query<TileQuer
         .enumerate()
         .map(|(i, &s)| format!("L{i}: {}", stratum_name(s)))
         .collect();
+    let mut links: Vec<InspectorLink> = Vec::new();
+    for (_, cid) in d_ranked.into_iter().take(3) {
+        links.push(InspectorLink {
+            label: format!("CULT {cid}"),
+            kind: "community",
+            target: cid,
+        });
+    }
+    for cid in near_spatial.into_iter().take(3) {
+        links.push(InspectorLink {
+            label: format!("ZONE {cid}"),
+            kind: "community",
+            target: cid,
+        });
+    }
+    let _ = CommunityLayer::Dialect;
     Json(InspectorPayload {
         kind: "tile",
         title: format!("TILE ({}, {})", q.x, q.y),
@@ -452,7 +567,7 @@ async fn api_tile(State(store): State<Arc<WorldStore>>, Query(q): Query<TileQuer
         text,
         stats,
         items,
-        links: Vec::new(),
+        links,
         path: Vec::new(),
         glyphs: Vec::new(),
         blueprint_nodes: Vec::new(),
@@ -888,6 +1003,14 @@ mod tests {
             let (st, _) = http_get(addr, route).await;
             assert_eq!(st, 200, "route {route}");
         }
+
+        let (st_ov, body_ov) = http_get(addr, "/api/year/1/overlay").await;
+        assert_eq!(st_ov, 200);
+        assert!(body_ov.contains("\"social_links\""));
+        assert!(body_ov.contains("\"dialect_id\""));
+        let (st_tile, body_tile) = http_get(addr, "/api/tile?year=1&x=10&y=10").await;
+        assert_eq!(st_tile, 200);
+        assert!(body_tile.contains("\"CULTURE\""));
 
         let (st_r, bytes_r) = http_get_bytes(addr, "/api/year/1/raster/terrain").await;
         assert_eq!(st_r, 200);

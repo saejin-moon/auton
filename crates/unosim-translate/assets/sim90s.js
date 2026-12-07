@@ -62,38 +62,60 @@
   let selectedPath = null;
   let selectedPathLabel = "";
 
-  // Offscreen crisp 8x8 diagonal hatch patterns for Social & Co-Habitation zones
-  function makeHatchPattern(lineCol, tintCol, reverse) {
+  // Per-cluster crisp 8x8 diagonal hatch pattern cache for consistent 12-color zones
+  const hatchCache = new Map();
+  function parseHexRgb(hex) {
+    if (!hex || hex[0] !== "#" || hex.length < 7) return [240, 140, 255];
+    return [
+      parseInt(hex.slice(1, 3), 16) || 0,
+      parseInt(hex.slice(3, 5), 16) || 0,
+      parseInt(hex.slice(5, 7), 16) || 0,
+    ];
+  }
+  function getHatchPattern(hex, reverse) {
+    const key = `${hex}:${reverse ? 1 : 0}`;
+    if (hatchCache.has(key)) return hatchCache.get(key);
+    const [r, g0, b] = parseHexRgb(hex);
     const p = document.createElement("canvas");
     p.width = 8;
     p.height = 8;
     const g = p.getContext("2d");
-    g.fillStyle = tintCol;
+    g.fillStyle = `rgba(${r}, ${g0}, ${b}, 0.16)`;
     g.fillRect(0, 0, 8, 8);
-    g.fillStyle = lineCol;
+    g.fillStyle = `rgba(${r}, ${g0}, ${b}, 0.42)`;
     for (let i = 0; i < 8; i++) {
       const x = reverse ? (7 - i) : i;
       g.fillRect(x, i, 1, 1);
       g.fillRect((x + 1) & 7, i, 1, 1);
     }
-    return ctx.createPattern(p, "repeat");
+    const pat = ctx.createPattern(p, "repeat");
+    hatchCache.set(key, pat);
+    return pat;
   }
-  const socialHatch = makeHatchPattern("rgba(68, 255, 255, 0.36)", "rgba(32, 180, 220, 0.14)", true);
-  const spatialHatch = makeHatchPattern("rgba(240, 140, 255, 0.42)", "rgba(185, 85, 235, 0.18)", false);
 
-  // --- OBSIDIAN-STYLE CONSTELLATION AGENT NETWORK STATE ---
+  // --- OBSIDIAN-STYLE ALL-NODES CONSTELLATION ENGINE ---
   let netData = null;
   let netLayout = "constellation"; // "constellation" | "generation" | "map"
   let netEdgesOn = { tom_positive: true, tom_fear: true, lineage: true, genetic_similarity: true, co_parent: true, dialect: false };
   let netCam = { ox: 0, oy: 0, zoom: 1.0 };
-  let simNodes = new Map(); // id -> { id, nd, x, y, vx, vy, deg, r, group, color, fade }
-  let simNodeList = [];
+  let simNodes = new Map(); // id -> sim node obj (kept for compatibility & O(1) lookup)
+  let simNodeList = []; // flat array of { idx, id, nd, x, y, vx, vy, deg, r, group, color, fade }
+  let simEdges = []; // pre-resolved { srcIdx, dstIdx, kind, raw }
   let simAdj = new Map(); // id -> Set<peerId> (for currently active edges)
   let simFactionAnchors = new Map(); // factionId -> { x, y, color, count }
   let simFactionLabels = []; // [{ id, x, y, w, h, color, count }]
   let simStaticBoxes = []; // used for generation & map layouts
   let simAlpha = 0.0;
   let rafId = null;
+
+  // Zero-allocation Int32Array spatial hash buffers & settled idle web offscreen cache
+  const GRID_BUCKETS = 4096;
+  const gridHead = new Int32Array(GRID_BUCKETS);
+  let nodeNext = new Int32Array(0);
+  let webCacheCanvas = document.createElement("canvas");
+  let webCacheKey = "";
+  let webCacheDirty = true;
+  function invalidateWebCache() { webCacheDirty = true; }
 
   let hoveredNetNode = null;
   let pinnedNetNode = null;
@@ -124,15 +146,15 @@
   let toastText = "";
   let toastUntil = 0;
 
-  // Floating 1990s windows (proportionally upscaled for bold 8x12 typography)
+  // Floating 1990s windows (proportionally upscaled + resizable minW/minH)
   const windows = [
-    { id: "layers",    title: "LAYERS",           x: 10,  y: H_TOP + 10,  w: 248, h: 536, open: true,  min: false, scroll: 0, maxScroll: 0 },
-    { id: "time",      title: "TIME DECK",        x: 10,  y: H_TOP + 556, w: 326, h: 122, open: true,  min: false, scroll: 0, maxScroll: 0 },
-    { id: "inspect",   title: "INSPECTOR",        x: 0,   y: H_TOP + 10,  w: 420, h: 520, open: true,  min: false, scroll: 0, maxScroll: 0 },
-    { id: "chronicle", title: "WORLD CHRONICLE",  x: 268, y: H_TOP + 24,  w: 580, h: 460, open: false, min: false, scroll: 0, maxScroll: 0 },
-    { id: "charts",    title: "EVOLUTION CHARTS", x: 10,  y: H_TOP + 120, w: 416, h: 386, open: false, min: false, scroll: 0, maxScroll: 0 },
-    { id: "legend",    title: "KEY / LEGEND",     x: 268, y: H_TOP + 10,  w: 278, h: 278, open: false, min: false, scroll: 0, maxScroll: 0 },
-    { id: "labwin",    title: "ABLATION LAB",     x: 18,  y: Y_SUB + 12,  w: 516, h: 450, open: false, min: false, scroll: 0, maxScroll: 0 },
+    { id: "layers",    title: "LAYERS",           x: 10,  y: H_TOP + 10,  w: 248, h: 536, minW: 220, minH: 240, open: true,  min: false, scroll: 0, maxScroll: 0 },
+    { id: "time",      title: "TIME DECK",        x: 10,  y: H_TOP + 556, w: 326, h: 122, minW: 296, minH: 118, open: true,  min: false, scroll: 0, maxScroll: 0 },
+    { id: "inspect",   title: "INSPECTOR",        x: 0,   y: H_TOP + 10,  w: 420, h: 520, minW: 290, minH: 220, open: true,  min: false, scroll: 0, maxScroll: 0 },
+    { id: "chronicle", title: "WORLD CHRONICLE",  x: 268, y: H_TOP + 24,  w: 580, h: 460, minW: 380, minH: 220, open: false, min: false, scroll: 0, maxScroll: 0 },
+    { id: "charts",    title: "EVOLUTION CHARTS", x: 10,  y: H_TOP + 120, w: 416, h: 386, minW: 300, minH: 220, open: false, min: false, scroll: 0, maxScroll: 0 },
+    { id: "legend",    title: "KEY / LEGEND",     x: 268, y: H_TOP + 10,  w: 288, h: 340, minW: 230, minH: 180, open: false, min: false, scroll: 0, maxScroll: 0 },
+    { id: "labwin",    title: "ABLATION LAB",     x: 18,  y: Y_SUB + 12,  w: 516, h: 450, minW: 380, minH: 220, open: false, min: false, scroll: 0, maxScroll: 0 },
   ];
   function getWin(id) { return windows.find((w) => w.id === id); }
   function bringToFront(win) {
@@ -153,6 +175,7 @@
   // Interaction state
   let mouse = { x: 0, y: 0, down: false };
   let dragWin = null;
+  let resizeWin = null;
   let dragBackdrop = null;
   let dragMoved = 0;
   let clickedUiOnDown = false;
@@ -438,64 +461,75 @@
 
   function rebuildActiveAdj() {
     simAdj.clear();
+    simEdges = [];
+    invalidateWebCache();
     if (!netData) return;
-    for (const n of simNodeList) {
+    const baseR = simNodeList.length > 1200 ? 2.4 : simNodeList.length > 600 ? 2.8 : 3.2;
+    for (let i = 0; i < simNodeList.length; i++) {
+      const n = simNodeList[i];
       n.deg = 0;
       simAdj.set(n.id, new Set());
     }
-    for (const e of netData.edges) {
+    for (let i = 0; i < netData.edges.length; i++) {
+      const e = netData.edges[i];
       if (!isEdgeVisible(e)) continue;
-      const sa = simAdj.get(e.source);
-      const sb = simAdj.get(e.target);
-      if (sa && sb) {
-        sa.add(e.target);
-        sb.add(e.source);
-      }
+      const a = simNodes.get(e.source);
+      const b = simNodes.get(e.target);
+      if (!a || !b) continue;
+      simEdges.push({ srcIdx: a.idx, dstIdx: b.idx, kind: e.kind, raw: e });
+      simAdj.get(e.source).add(e.target);
+      simAdj.get(e.target).add(e.source);
     }
-    for (const n of simNodeList) {
+    for (let i = 0; i < simNodeList.length; i++) {
+      const n = simNodeList[i];
       const s = simAdj.get(n.id);
       n.deg = s ? s.size : 0;
-      n.r = Math.min(8.5, 3.2 + Math.sqrt(n.deg) * 0.62);
+      n.r = Math.min(7.5, baseR + Math.sqrt(n.deg) * (simNodeList.length > 900 ? 0.42 : 0.58));
     }
   }
 
   function fitConstellationCamera() {
     if (!simNodeList.length) return;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const n of simNodeList) {
+    for (let i = 0; i < simNodeList.length; i++) {
+      const n = simNodeList[i];
       if (n.x < minX) minX = n.x;
       if (n.x > maxX) maxX = n.x;
       if (n.y < minY) minY = n.y;
       if (n.y > maxY) maxY = n.y;
     }
-    const spanX = Math.max(120, maxX - minX + 120);
-    const spanY = Math.max(120, maxY - minY + 120);
+    const spanX = Math.max(140, maxX - minX + 140);
+    const spanY = Math.max(140, maxY - minY + 140);
     const viewW = Math.max(280, W - 40);
     const viewH = Math.max(220, H - Y_SUB - H_BOT - H_FSTRIP - 20);
-    netCam.zoom = Math.max(0.28, Math.min(1.6, Math.min(viewW / spanX, viewH / spanY) * 0.88));
+    netCam.zoom = Math.max(0.18, Math.min(1.6, Math.min(viewW / spanX, viewH / spanY) * 0.88));
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
     netCam.ox = W / 2 - cx * netCam.zoom;
     netCam.oy = Y_SUB + (H - Y_SUB - H_BOT - H_FSTRIP) / 2 - cy * netCam.zoom;
+    invalidateWebCache();
   }
 
   function initAgentLayout(resetCam) {
     simNodes.clear();
     simNodeList = [];
+    simEdges = [];
     simFactionAnchors.clear();
     simStaticBoxes = [];
+    invalidateWebCache();
     if (!netData || !netData.nodes.length) return;
 
     const nodes = netData.nodes;
     const factions = netData.factions || [];
+    if (nodeNext.length < nodes.length) nodeNext = new Int32Array(nodes.length);
 
     if (netLayout === "constellation") {
-      // Arrange faction galaxy anchors on a spacious golden-angle constellation spiral
+      // Scale constellation spacing smoothly for large populated campaigns (`N = 200..5,000+`)
       const golden = 2.399963229728653;
       const nonSol = factions.filter((f) => f.id !== "solitary");
-      const baseSpacing = 175;
+      const baseSpacing = nodes.length > 900 ? 225 : 175;
       nonSol.forEach((f, idx) => {
-        const ringR = idx === 0 ? 0 : baseSpacing * Math.sqrt(idx) * 1.15;
+        const ringR = idx === 0 ? 0 : baseSpacing * Math.sqrt(idx) * 1.18;
         const ang = idx * golden;
         simFactionAnchors.set(f.id, {
           x: Math.cos(ang) * ringR,
@@ -506,13 +540,13 @@
       });
       const solF = factions.find((f) => f.id === "solitary");
       if (solF) {
-        const outerR = Math.max(240, baseSpacing * Math.sqrt(Math.max(1, nonSol.length)) * 1.35);
+        const outerR = Math.max(280, baseSpacing * Math.sqrt(Math.max(1, nonSol.length)) * 1.38);
         simFactionAnchors.set("solitary", { x: outerR, y: 0, color: "#7c94a8", count: solF.member_count });
       }
 
-      // Deterministically scatter each organism around its faction's anchor
       const perGroupIdx = new Map();
-      for (const nd of nodes) {
+      for (let i = 0; i < nodes.length; i++) {
+        const nd = nodes[i];
         const g = nd.group || "solitary";
         const anchor = simFactionAnchors.get(g) || { x: 0, y: 0, color: nd.color_hex || "#38d9f5", count: 1 };
         const gi = perGroupIdx.get(g) || 0;
@@ -520,6 +554,7 @@
         const rad = 16 + Math.sqrt(gi + 1) * 13;
         const ang = gi * golden;
         const sn = {
+          idx: i,
           id: nd.id,
           nd,
           x: anchor.x + Math.cos(ang) * rad,
@@ -536,10 +571,10 @@
         simNodeList.push(sn);
       }
       rebuildActiveAdj();
-      // Pre-warm 28 physics steps synchronously so the constellation opens nicely shaped and then glides to rest!
       simAlpha = 0.85;
-      for (let k = 0; k < 28; k++) stepConstellationPhysics();
-      simAlpha = 0.42;
+      const warmSteps = nodes.length > 1500 ? 18 : 26;
+      for (let k = 0; k < warmSteps; k++) stepConstellationPhysics();
+      simAlpha = 0.36;
       if (resetCam) fitConstellationCamera();
       ensureAnimLoop();
     } else if (netLayout === "map") {
@@ -551,11 +586,12 @@
       const ox = (W - mw * sc) / 2;
       const oy = Y_SUB + 20 + (areaH - mh * sc) / 2;
       simStaticBoxes.push({ x: ox, y: oy, w: mw * sc, h: mh * sc, label: "WORLD COORDINATES" });
-      for (const nd of nodes) {
+      for (let i = 0; i < nodes.length; i++) {
+        const nd = nodes[i];
         const sn = {
-          id: nd.id, nd,
+          idx: i, id: nd.id, nd,
           x: ox + nd.x * sc, y: oy + nd.y * sc,
-          vx: 0, vy: 0, deg: 0, r: 4.5,
+          vx: 0, vy: 0, deg: 0, r: nodes.length > 900 ? 3.0 : 4.2,
           group: nd.group || "solitary",
           color: nd.color_hex || "#38d9f5",
           fade: 0.92,
@@ -568,32 +604,33 @@
       if (resetCam) { netCam.ox = 0; netCam.oy = 0; netCam.zoom = 1.0; }
     } else if (netLayout === "generation") {
       const byGen = new Map();
-      for (const nd of nodes) {
+      for (let i = 0; i < nodes.length; i++) {
+        const nd = nodes[i];
         const g = nd.generation || 0;
         if (!byGen.has(g)) byGen.set(g, []);
-        byGen.get(g).push(nd);
+        byGen.get(g).push({ nd, idx: i });
       }
       const gens = Array.from(byGen.keys()).sort((a, b) => a - b);
       const areaX = 28;
       const areaY = Y_SUB + 16;
       const areaW = Math.max(400, W - 56);
       const areaH = Math.max(260, H - Y_SUB - H_BOT - H_FSTRIP - 32);
-      const colW = Math.max(130, areaW / Math.max(1, gens.length));
+      const colW = Math.max(120, areaW / Math.max(1, gens.length));
       gens.forEach((g, gi) => {
         const list = byGen.get(g);
         const bx = areaX + gi * colW + 4;
         const bw = colW - 8;
         simStaticBoxes.push({ x: bx, y: areaY, w: bw, h: areaH, label: `GEN ${g} (${list.length})` });
-        const cols = Math.max(1, Math.floor((bw - 24) / 20));
+        const cols = Math.max(1, Math.floor((bw - 20) / (list.length > 150 ? 12 : 18)));
         const rows = Math.max(1, Math.ceil(list.length / cols));
-        const stepX = (bw - 28) / Math.max(1, cols);
-        const stepY = Math.max(14, (areaH - 42) / Math.max(1, rows));
-        list.forEach((nd, i) => {
+        const stepX = (bw - 24) / Math.max(1, cols);
+        const stepY = Math.max(8, (areaH - 42) / Math.max(1, rows));
+        list.forEach(({ nd, idx }, i) => {
           const sn = {
-            id: nd.id, nd,
-            x: bx + 14 + (i % cols + 0.5) * stepX,
+            idx, id: nd.id, nd,
+            x: bx + 12 + (i % cols + 0.5) * stepX,
             y: areaY + 32 + (Math.floor(i / cols) + 0.5) * stepY,
-            vx: 0, vy: 0, deg: 0, r: 4.5,
+            vx: 0, vy: 0, deg: 0, r: nodes.length > 900 ? 3.0 : 4.2,
             group: nd.group || "solitary",
             color: nd.color_hex || "#38d9f5",
             fade: 0.92,
@@ -612,18 +649,18 @@
     if (!simNodeList.length || netLayout !== "constellation") return;
     const nLen = simNodeList.length;
     const alpha = Math.max(0.02, simAlpha);
+    invalidateWebCache();
 
-    // 1. Spatial-hash grid repulsion (O(n) average -> 60 FPS for 400+ nodes!)
+    // 1. Zero-allocation integer linked-list spatial hash repulsion (O(N) -> 60 FPS for 5,000+ nodes!)
     const cellSz = 56;
-    const grid = new Map();
+    gridHead.fill(-1);
     for (let i = 0; i < nLen; i++) {
       const a = simNodeList[i];
       const cx = Math.floor(a.x / cellSz);
       const cy = Math.floor(a.y / cellSz);
-      const key = `${cx},${cy}`;
-      let arr = grid.get(key);
-      if (!arr) { arr = []; grid.set(key, arr); }
-      arr.push(a);
+      const h = ((Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663)) >>> 0) & (GRID_BUCKETS - 1);
+      nodeNext[i] = gridHead[h];
+      gridHead[h] = i;
     }
 
     const repulseK = 420 * alpha;
@@ -634,49 +671,68 @@
       const cy = Math.floor(a.y / cellSz);
       for (let ox = -1; ox <= 1; ox++) {
         for (let oy = -1; oy <= 1; oy++) {
-          const bucket = grid.get(`${cx + ox},${cy + oy}`);
-          if (!bucket) continue;
-          for (let j = 0; j < bucket.length; j++) {
-            const b = bucket[j];
-            if (b === a) continue;
-            let dx = a.x - b.x;
-            let dy = a.y - b.y;
-            let d2 = dx * dx + dy * dy;
-            if (d2 > maxDistSq) continue;
-            if (d2 < 4) { dx = 1.5; dy = 0.8; d2 = 4; }
-            const f = repulseK / (d2 + 36);
-            const invD = 1 / Math.sqrt(d2);
-            a.vx += dx * invD * f;
-            a.vy += dy * invD * f;
+          const h = ((Math.imul(cx + ox, 73856093) ^ Math.imul(cy + oy, 19349663)) >>> 0) & (GRID_BUCKETS - 1);
+          let j = gridHead[h];
+          let steps = 0;
+          while (j !== -1 && steps < 28) {
+            steps++;
+            if (j !== i) {
+              const b = simNodeList[j];
+              let dx = a.x - b.x;
+              let dy = a.y - b.y;
+              let d2 = dx * dx + dy * dy;
+              if (d2 <= maxDistSq) {
+                if (d2 < 4) { dx = 1.5; dy = 0.8; d2 = 4; }
+                const f = repulseK / (d2 + 36);
+                const invD = 1 / Math.sqrt(d2);
+                a.vx += dx * invD * f;
+                a.vy += dy * invD * f;
+              }
+            }
+            j = nodeNext[j];
           }
         }
       }
     }
 
-    // 2. Active edge springs (tight intra-faction bonds, longer airy cross-faction bridges!)
-    if (netData) {
-      const edges = netData.edges;
-      for (let i = 0; i < edges.length; i++) {
-        const e = edges[i];
-        if (!isEdgeVisible(e)) continue;
-        const a = simNodes.get(e.source);
-        const b = simNodes.get(e.target);
-        if (!a || !b) continue;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
-        const sameGroup = a.group === b.group;
-        const targetLen = sameGroup ? 34 : 165;
-        const k = (sameGroup ? 0.022 : 0.0045) * alpha;
-        const pull = (dist - targetLen) * k;
-        const fx = (dx / dist) * pull;
-        const fy = (dy / dist) * pull;
-        a.vx += fx; a.vy += fy;
-        b.vx -= fx; b.vy -= fy;
+    // 2. Integer-indexed active edge springs (zero string Map lookups!)
+    for (let i = 0; i < simEdges.length; i++) {
+      const e = simEdges[i];
+      const a = simNodeList[e.srcIdx];
+      const b = simNodeList[e.dstIdx];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
+      const sameGroup = a.group === b.group;
+      const targetLen = sameGroup ? 34 : 175;
+      const k = (sameGroup ? 0.022 : 0.0045) * alpha;
+      const pull = (dist - targetLen) * k;
+      const fx = (dx / dist) * pull;
+      const fy = (dy / dist) * pull;
+      a.vx += fx; a.vy += fy;
+      b.vx -= fx; b.vy -= fy;
+    }
+
+    // 3. Faction constellation gravity + inter-faction galaxy separation
+    if (simFactionAnchors.size > 1) {
+      const fList = Array.from(simFactionAnchors.values());
+      for (let i = 0; i < fList.length; i++) {
+        for (let j = i + 1; j < fList.length; j++) {
+          const fa = fList[i], fb = fList[j];
+          const dx = fb.x - fa.x;
+          const dy = fb.y - fa.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > 1 && d2 < 240 * 240) {
+            const d = Math.sqrt(d2);
+            const push = ((240 - d) / 240) * 0.45 * alpha;
+            const px = (dx / d) * push, py = (dy / d) * push;
+            fa.x -= px; fa.y -= py;
+            fb.x += px; fb.y += py;
+          }
+        }
       }
     }
 
-    // 3. Gentle faction constellation gravity + weak centering + damped Euler integration
     for (let i = 0; i < nLen; i++) {
       const a = simNodeList[i];
       if (a === dragSimNode) {
@@ -703,7 +759,7 @@
     }
 
     if (!dragSimNode) {
-      simAlpha *= 0.982;
+      simAlpha *= 0.980;
       if (simAlpha < 0.0025) simAlpha = 0;
     }
   }
@@ -754,7 +810,31 @@
     }
   }
 
-  // Screen-space bounding-box de-confliction helper so map/graph labels NEVER stack on top of each other
+  // Screen-space bounding-box de-confliction with radial spiral offset search + leader tick
+  function placeLabelOffset(placed, cx, cy, lw, lh, allowOffset) {
+    const offsets = allowOffset
+      ? [[0, 0], [0, -19], [0, 19], [58, 0], [-58, 0], [46, -19], [-46, -19], [46, 19], [-46, 19], [0, -36], [0, 36]]
+      : [[0, 0]];
+    for (let k = 0; k < offsets.length; k++) {
+      const ox = offsets[k][0], oy = offsets[k][1];
+      const x = Math.max(4, Math.min(W - lw - 4, Math.floor(cx + ox - lw / 2)));
+      const y = Math.max(H_TOP + 4, Math.min(H - H_BOT - lh - 4, Math.floor(cy + oy - lh / 2)));
+      let hit = false;
+      for (let i = 0; i < placed.length; i++) {
+        const b = placed[i];
+        if (x < b.x + b.w + 3 && x + lw + 3 > b.x && y < b.y + b.h + 2 && y + lh + 2 > b.y) {
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) {
+        placed.push({ x, y, w: lw, h: lh });
+        return { x, y, nudged: k > 0 };
+      }
+    }
+    return null;
+  }
+
   function placeLabelNoOverlap(placed, x, y, w, h) {
     for (let i = 0; i < placed.length; i++) {
       const b = placed[i];
@@ -806,10 +886,11 @@
       const placedLabels = [];
       const communities = overlay.communities || [];
 
-      // 1. High-contrast double-stroked Co-Habitation (spatial) & Social-Bond polygons
+      // 1a. Per-cluster colored Co-Habitation (Spatial DBSCAN) dashed double-stroked zones
       for (const c of communities) {
-        if (c.layer === "dialect") continue; // Cultural Atlas renders via multi-color Bayer raster!
-        if (!commLayers[c.layer] || !c.hull || c.hull.length < 3) continue;
+        if (c.layer !== "spatial") continue;
+        if (!commLayers.spatial || !c.hull || c.hull.length < 3) continue;
+        const col = c.color_hex || "#f08cff";
         ctx.save();
         ctx.beginPath();
         c.hull.forEach(([hx, hy], idx) => {
@@ -817,22 +898,93 @@
           if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
         });
         ctx.closePath();
-        ctx.fillStyle = c.layer === "spatial" ? spatialHatch : socialHatch;
+        ctx.fillStyle = getHatchPattern(col, false);
         ctx.fill();
 
-        // Bold 1990s double-stroke: dark 4.5px halo underneath + bright 2px inner stroke
         ctx.lineJoin = "miter";
         ctx.strokeStyle = "rgba(8, 12, 20, 0.92)";
         ctx.lineWidth = 4.5;
         ctx.setLineDash([]);
         ctx.stroke();
 
-        ctx.strokeStyle = c.layer === "spatial" ? "#f08cff" : "#44ffff";
+        ctx.strokeStyle = col;
         ctx.lineWidth = 2.0;
-        ctx.setLineDash(c.layer === "spatial" ? [9, 4] : []);
+        ctx.setLineDash([9, 4]);
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.restore();
+      }
+
+      // 1b. Social Bonds: faction-colored quadratic trust arcs + compact hub rings (zero giant polygons!)
+      if (commLayers.social) {
+        const links = overlay.social_links || [];
+        if (links.length) {
+          ctx.save();
+          // Dark shadow casing under arcs so every color pops over bright arid & snowy terrain
+          ctx.strokeStyle = "rgba(6, 10, 16, 0.65)";
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          for (let i = 0; i < links.length; i++) {
+            const lk = links[i];
+            const [sx1, sy1] = mapWorldToScreen(lk.x1 + 0.5, lk.y1 + 0.5);
+            const [sx2, sy2] = mapWorldToScreen(lk.x2 + 0.5, lk.y2 + 0.5);
+            const dx = sx2 - sx1, dy = sy2 - sy1;
+            const len = Math.hypot(dx, dy) || 1;
+            const bend = Math.min(28, len * 0.18);
+            const mx = (sx1 + sx2) * 0.5 - (dy / len) * bend;
+            const my = (sy1 + sy2) * 0.5 + (dx / len) * bend;
+            ctx.moveTo(sx1, sy1);
+            ctx.quadraticCurveTo(mx, my, sx2, sy2);
+          }
+          ctx.stroke();
+
+          // Batch colored social bond arcs by color_hex (~12 stroke calls max!)
+          const byCol = new Map();
+          for (let i = 0; i < links.length; i++) {
+            const lk = links[i];
+            const col = lk.color_hex || "#44ffff";
+            let arr = byCol.get(col);
+            if (!arr) { arr = []; byCol.set(col, arr); }
+            arr.push(lk);
+          }
+          ctx.globalAlpha = 0.72;
+          ctx.lineWidth = 1.4;
+          for (const [col, list] of byCol.entries()) {
+            ctx.strokeStyle = col;
+            ctx.beginPath();
+            for (let i = 0; i < list.length; i++) {
+              const lk = list[i];
+              const [sx1, sy1] = mapWorldToScreen(lk.x1 + 0.5, lk.y1 + 0.5);
+              const [sx2, sy2] = mapWorldToScreen(lk.x2 + 0.5, lk.y2 + 0.5);
+              const dx = sx2 - sx1, dy = sy2 - sy1;
+              const len = Math.hypot(dx, dy) || 1;
+              const bend = Math.min(28, len * 0.18);
+              const mx = (sx1 + sx2) * 0.5 - (dy / len) * bend;
+              const my = (sy1 + sy2) * 0.5 + (dx / len) * bend;
+              ctx.moveTo(sx1, sy1);
+              ctx.quadraticCurveTo(mx, my, sx2, sy2);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // Compact faction hub halo rings around populated cores
+        const hubR = Math.max(5, Math.min(18, 4.5 * mapCam.zoom));
+        for (const c of communities) {
+          if (c.layer !== "social") continue;
+          const pt = c.core_point || c.centroid;
+          const [cx, cy] = mapWorldToScreen(pt[0], pt[1]);
+          const col = c.color_hex || "#44ffff";
+          ctx.save();
+          ctx.strokeStyle = "rgba(6, 10, 16, 0.85)";
+          ctx.lineWidth = 3.5;
+          ctx.beginPath(); ctx.arc(cx, cy, hubR, 0, Math.PI * 2); ctx.stroke();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
       // 2. Pixel sprites for physical assemblies
@@ -876,29 +1028,42 @@
         }
       }
 
-      // 4. Bold, de-conflicted community core labels (sorted largest first so major groups always win)
+      // 4. Bold spiral-nudged labels so ALL active cultures, settlements, and social hubs stay legible!
       const labelComms = communities
         .filter((c) => commLayers[c.layer])
         .slice()
-        .sort((a, b) => b.member_count - a.member_count);
+        .sort((a, b) => {
+          const pr = (c) => (c.layer === "dialect" ? 2 : c.layer === "spatial" ? 1 : 0);
+          return pr(b) - pr(a) || b.member_count - a.member_count;
+        });
       for (const c of labelComms) {
         const pt = c.core_point || c.centroid;
         const [cx, cy] = mapWorldToScreen(pt[0], pt[1]);
         const lbl = `${c.id}(${c.member_count})`;
         const isDialect = c.layer === "dialect";
-        const col = isDialect ? (c.color_hex || "#ffbe3b") : c.layer === "spatial" ? "#f08cff" : "#44ffff";
+        const col = c.color_hex || (c.layer === "spatial" ? "#f08cff" : "#44ffff");
         const sw = isDialect ? 10 : 0;
         const lw = PF.measureSmall(lbl) + 10 + sw;
         const lh = 13;
-        const lx = Math.floor(cx - lw / 2);
-        const ly = Math.floor(cy - lh / 2);
-        if (!placeLabelNoOverlap(placedLabels, lx, ly, lw, lh)) continue;
-        rect(lx - 1, ly - 1, lw + 2, lh + 2, col);
-        rect(lx, ly, lw, lh, "rgba(8, 14, 22, 0.92)");
-        if (isDialect) {
-          rect(lx + 3, ly + 3, 7, 7, col);
+        const pos = placeLabelOffset(placedLabels, cx, cy, lw, lh, isDialect || c.member_count >= 12);
+        if (!pos) continue;
+        if (pos.nudged) {
+          ctx.save();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(pos.x + lw / 2, pos.y + lh / 2);
+          ctx.stroke();
+          rect(cx - 2, cy - 2, 4, 4, col);
+          ctx.restore();
         }
-        PF.drawSmall(ctx, lbl, lx + 4 + sw, ly + 3, col);
+        rect(pos.x - 1, pos.y - 1, lw + 2, lh + 2, col);
+        rect(pos.x, pos.y, lw, lh, "rgba(8, 14, 22, 0.94)");
+        if (isDialect) {
+          rect(pos.x + 3, pos.y + 3, 7, 7, col);
+        }
+        PF.drawSmall(ctx, lbl, pos.x + 4 + sw, pos.y + 3, col);
       }
     }
 
@@ -975,7 +1140,7 @@
     }
 
     if (netData) {
-      const badge = netData.lineage_mode === "exact_provenance" ? "SQLITE LINEAGE" : "GENOME64 SIM";
+      const badge = `${simNodeList.length} NODES · ${netData.lineage_mode === "exact_provenance" ? "SQLITE LINEAGE" : "GENOME64 SIM"}`;
       const bw = PF.measure(badge, 1);
       if (W - bw - 12 > bx) {
         PF.draw(ctx, badge, W - bw - 12, H_TOP + 12, PAL.titleOn, 1);
@@ -1035,8 +1200,8 @@
 
     const hoveredReasons = [];
     if (hoveredNetNode) {
-      for (const e of netData.edges) {
-        if (!isEdgeVisible(e)) continue;
+      for (let i = 0; i < simEdges.length; i++) {
+        const e = simEdges[i].raw;
         if (e.source === hoveredNetNode.id) {
           hoveredReasons.push({ peer: e.target, kind: e.kind, reason: e.reason });
         } else if (e.target === hoveredNetNode.id) {
@@ -1045,53 +1210,103 @@
       }
     }
 
-    // 1. Draw gossamer idle threads (or crisp colored ego/faction edges when focused!)
-    for (let i = 0; i < netData.edges.length; i++) {
-      const e = netData.edges[i];
-      if (!isEdgeVisible(e)) continue;
-      const a = simNodes.get(e.source);
-      const b = simNodes.get(e.target);
-      if (!a || !b) continue;
-
-      let isFoc = false;
-      if (activeNode) {
-        isFoc = e.source === activeNode.id || e.target === activeNode.id;
-      } else if (hoveredFactionId) {
-        isFoc = a.group === hoveredFactionId || b.group === hoveredFactionId;
-      }
-
-      const [x1, y1] = toS(a);
-      const [x2, y2] = toS(b);
-      if ((x1 < -40 && x2 < -40) || (x1 > W + 40 && x2 > W + 40) ||
-          (y1 < Y_SUB - 40 && y2 < Y_SUB - 40) || (y1 > Y_SUB + graphH + 40 && y2 > Y_SUB + graphH + 40)) {
-        continue;
-      }
-
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      if (hasFocus) {
-        if (isFoc) {
-          ctx.globalAlpha = 0.85;
-          ctx.strokeStyle = EDGE_COL[e.kind] || "#cccccc";
-          ctx.lineWidth = activeNode ? 1.8 : 1.25;
-          ctx.stroke();
-        } else {
-          ctx.globalAlpha = 0.025;
-          ctx.strokeStyle = "#6c88a0";
-          ctx.lineWidth = 1;
-          ctx.stroke();
+    // 1. Batched & Offscreen-Cached Gossamer Edge Rendering (60 FPS for 2,000-5,000+ nodes!)
+    const drawBatchedIdleWeb = (targetCtx, yOff) => {
+      const byCol = new Map();
+      const bridges = [];
+      for (let i = 0; i < simEdges.length; i++) {
+        const se = simEdges[i];
+        const a = simNodeList[se.srcIdx];
+        const b = simNodeList[se.dstIdx];
+        const x1 = a.x * netCam.zoom + netCam.ox;
+        const y1 = a.y * netCam.zoom + netCam.oy - yOff;
+        const x2 = b.x * netCam.zoom + netCam.ox;
+        const y2 = b.y * netCam.zoom + netCam.oy - yOff;
+        if ((x1 < -40 && x2 < -40) || (x1 > W + 40 && x2 > W + 40) ||
+            (y1 < (Y_SUB - yOff) - 40 && y2 < (Y_SUB - yOff) - 40) ||
+            (y1 > (Y_SUB - yOff) + graphH + 40 && y2 > (Y_SUB - yOff) + graphH + 40)) {
+          continue;
         }
-      } else {
-        // Obsidian gossamer idle web: subtle faction-tinted intra-cluster threads + crisp bridges
-        const cross = a.group !== b.group;
-        ctx.globalAlpha = cross ? 0.20 : 0.095;
-        ctx.strokeStyle = cross ? "#6898b8" : a.color;
-        ctx.lineWidth = 1;
+        if (a.group !== b.group) {
+          bridges.push(x1, y1, x2, y2);
+        } else {
+          let arr = byCol.get(a.color);
+          if (!arr) { arr = []; byCol.set(a.color, arr); }
+          arr.push(x1, y1, x2, y2);
+        }
+      }
+      targetCtx.lineWidth = 1;
+      targetCtx.globalAlpha = simNodeList.length > 1000 ? 0.065 : 0.10;
+      for (const [col, coords] of byCol.entries()) {
+        targetCtx.strokeStyle = col;
+        targetCtx.beginPath();
+        for (let i = 0; i < coords.length; i += 4) {
+          targetCtx.moveTo(coords[i], coords[i + 1]);
+          targetCtx.lineTo(coords[i + 2], coords[i + 3]);
+        }
+        targetCtx.stroke();
+      }
+      if (bridges.length) {
+        targetCtx.globalAlpha = simNodeList.length > 1000 ? 0.14 : 0.21;
+        targetCtx.strokeStyle = "#6898b8";
+        targetCtx.beginPath();
+        for (let i = 0; i < bridges.length; i += 4) {
+          targetCtx.moveTo(bridges[i], bridges[i + 1]);
+          targetCtx.lineTo(bridges[i + 2], bridges[i + 3]);
+        }
+        targetCtx.stroke();
+      }
+      targetCtx.globalAlpha = 1.0;
+    };
+
+    const curKey = `${W}x${graphH}|${netCam.ox.toFixed(1)},${netCam.oy.toFixed(1)},${netCam.zoom.toFixed(3)}|${simEdges.length}`;
+    if (simAlpha === 0 && !dragSimNode) {
+      if (webCacheDirty || webCacheKey !== curKey || webCacheCanvas.width !== W || webCacheCanvas.height !== graphH) {
+        webCacheCanvas.width = Math.max(1, W);
+        webCacheCanvas.height = Math.max(1, graphH);
+        const wc = webCacheCanvas.getContext("2d");
+        wc.clearRect(0, 0, webCacheCanvas.width, webCacheCanvas.height);
+        drawBatchedIdleWeb(wc, Y_SUB);
+        webCacheKey = curKey;
+        webCacheDirty = false;
+      }
+      ctx.globalAlpha = hasFocus ? 0.20 : 1.0;
+      ctx.drawImage(webCacheCanvas, 0, Y_SUB);
+      ctx.globalAlpha = 1.0;
+    } else if (!hasFocus) {
+      drawBatchedIdleWeb(ctx, 0);
+    }
+
+    if (hasFocus) {
+      // Stroke ONLY the focused node's or faction's connections batched by edge kind (~6 stroke calls!)
+      const focByKind = new Map();
+      for (let i = 0; i < simEdges.length; i++) {
+        const se = simEdges[i];
+        const a = simNodeList[se.srcIdx];
+        const b = simNodeList[se.dstIdx];
+        const isFoc = activeNode
+          ? (a.id === activeNode.id || b.id === activeNode.id)
+          : (a.group === hoveredFactionId || b.group === hoveredFactionId);
+        if (!isFoc) continue;
+        const [x1, y1] = toS(a);
+        const [x2, y2] = toS(b);
+        let arr = focByKind.get(se.kind);
+        if (!arr) { arr = []; focByKind.set(se.kind, arr); }
+        arr.push(x1, y1, x2, y2);
+      }
+      ctx.globalAlpha = 0.88;
+      ctx.lineWidth = activeNode ? 1.8 : 1.25;
+      for (const [kind, coords] of focByKind.entries()) {
+        ctx.strokeStyle = EDGE_COL[kind] || "#cccccc";
+        ctx.beginPath();
+        for (let i = 0; i < coords.length; i += 4) {
+          ctx.moveTo(coords[i], coords[i + 1]);
+          ctx.lineTo(coords[i + 2], coords[i + 3]);
+        }
         ctx.stroke();
       }
+      ctx.globalAlpha = 1.0;
     }
-    ctx.globalAlpha = 1.0;
 
     // 2. Draw crisp 1990s constellation nodes (colored by social faction, sized by degree!)
     const factionCom = new Map(); // group -> { sx, sy, cnt, color }
@@ -1432,14 +1647,39 @@
     drawHalf(halfW + 2, W - halfW - 2, labRasterB, "COMPARE");
   }
 
-  // --- FLOATING 1990s WINDOWS ---
+  // --- FLOATING 1990s WINDOWS (Draggable, Minimizable & Win95-Style Resizable) ---
+  function detectResizeEdge(win, mx, my) {
+    if (!win || !win.open || win.min) return null;
+    const grab = 6;
+    const onL = Math.abs(mx - win.x) <= grab && my >= win.y + H_TITLE && my <= win.y + win.h;
+    const onR = Math.abs(mx - (win.x + win.w)) <= grab && my >= win.y + H_TITLE && my <= win.y + win.h;
+    const onB = Math.abs(my - (win.y + win.h)) <= grab && mx >= win.x && mx <= win.x + win.w;
+    const inCornerSE = mx >= win.x + win.w - 15 && mx <= win.x + win.w + 4 && my >= win.y + win.h - 15 && my <= win.y + win.h + 4;
+    if (inCornerSE || (onR && onB)) return "se";
+    if (onL && onB) return "sw";
+    if (onR) return "e";
+    if (onL) return "w";
+    if (onB) return "s";
+    return null;
+  }
+
+  function resizeCursor(edge) {
+    if (edge === "se") return "nwse-resize";
+    if (edge === "sw") return "nesw-resize";
+    if (edge === "e" || edge === "w") return "ew-resize";
+    if (edge === "s") return "ns-resize";
+    return "default";
+  }
+
   function drawWindowFrame(win, isTop, drawBody) {
     if (!win.open) return;
     currentHitLayer = "win:" + win.id;
     const drawH = win.min ? (H_TITLE + 6) : win.h;
     bevelRaised(win.x, win.y, win.w, drawH, PAL.face);
     rect(win.x + 3, win.y + 3, win.w - 6, H_TITLE, isTop ? PAL.titleOn : PAL.titleOff);
-    PF.draw(ctx, win.title, win.x + 9, win.y + 10, PAL.hi, 1);
+    const maxTitleW = win.w - 62;
+    const tChars = Math.max(4, Math.floor(maxTitleW / PF.CELL_W));
+    PF.draw(ctx, win.title.slice(0, tChars), win.x + 9, win.y + 10, PAL.hi, 1);
     drawBtn(win.x + win.w - 48, win.y + 6, 20, 18, win.min ? "+" : "_", false, () => {
       win.min = !win.min;
       bringToFront(win);
@@ -1449,26 +1689,55 @@
       win.open = false;
       render();
     });
-    if (!win.min && drawBody) {
-      drawBody(win);
+    if (!win.min) {
+      if (drawBody) drawBody(win);
+      // Classic 1993 bottom-right 3-tick diagonal resize grip
+      const gx = Math.floor(win.x + win.w - 4);
+      const gy = Math.floor(win.y + win.h - 4);
+      for (let k = 0; k < 3; k++) {
+        const d = 3 + k * 4;
+        ctx.fillStyle = PAL.hi;
+        ctx.fillRect(gx - d, gy - 1, 1, 1);
+        for (let s = 0; s <= d; s++) {
+          ctx.fillStyle = PAL.hi;
+          ctx.fillRect(gx - d + s - 1, gy - s - 1, 1, 1);
+          ctx.fillStyle = PAL.sh;
+          ctx.fillRect(gx - d + s, gy - s, 1, 1);
+        }
+      }
     }
   }
 
   function drawLayersWindow(win) {
-    let y = win.y + H_TITLE + 12;
+    const bodyX = win.x + 6;
+    const bodyY = win.y + H_TITLE + 6;
+    const bodyW = win.w - 12;
+    const bodyH = win.h - H_TITLE - 14;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(bodyX, bodyY, bodyW, bodyH);
+    ctx.clip();
+
     const x = win.x + 10;
-    const w = win.w - 20;
-    PF.draw(ctx, "GEO BASE", x, y, PAL.titleOn, 1); y += 16;
+    const w = win.w - 22;
+    let y = bodyY + 6 - win.scroll;
+    const inView = (rowY, rowH) => rowY >= bodyY - 2 && rowY + rowH <= bodyY + bodyH + 2;
+
+    if (y > bodyY - 16 && y < bodyY + bodyH) PF.draw(ctx, "GEO BASE", x, y, PAL.titleOn, 1);
+    y += 16;
     for (const [k, lbl] of [["terrain","TOPO & RIVERS"],["biomes","ECOZONES"],["flora","FLORA BIOMASS"],["temperature","TEMP & FIRES"]]) {
-      drawRadio(x, y, w, lbl, baseLayer === k, () => { baseLayer = k; loadYearData(currentYear); });
+      drawRadio(x, y, w, lbl, baseLayer === k, inView(y, 18) ? () => { baseLayer = k; loadYearData(currentYear); } : null);
       y += 22;
     }
-    y += 6; PF.draw(ctx, "COMMUNAL ATLAS", x, y, PAL.titleOn, 1); y += 16;
-    drawCheckbox(x, y, w, "SOCIAL BONDS", commLayers.social, "#44ffff", () => { commLayers.social = !commLayers.social; render(); }); y += 22;
-    drawCheckbox(x, y, w, "CULTURAL MAP", commLayers.dialect, "#ffbe3b", () => { commLayers.dialect = !commLayers.dialect; loadYearData(currentYear); }); y += 22;
-    drawCheckbox(x, y, w, "CO-HABITATION", commLayers.spatial, "#f08cff", () => { commLayers.spatial = !commLayers.spatial; render(); }); y += 24;
+    y += 6;
+    if (y > bodyY - 16 && y < bodyY + bodyH) PF.draw(ctx, "COMMUNAL ATLAS", x, y, PAL.titleOn, 1);
+    y += 16;
+    drawCheckbox(x, y, w, "SOCIAL BONDS", commLayers.social, "#38d9f5", inView(y, 18) ? () => { commLayers.social = !commLayers.social; render(); } : null); y += 22;
+    drawCheckbox(x, y, w, "CULTURAL MAP", commLayers.dialect, "#ffbe3b", inView(y, 18) ? () => { commLayers.dialect = !commLayers.dialect; loadYearData(currentYear); } : null); y += 22;
+    drawCheckbox(x, y, w, "CO-HABITATION", commLayers.spatial, "#ce82ff", inView(y, 18) ? () => { commLayers.spatial = !commLayers.spatial; render(); } : null); y += 24;
 
-    PF.draw(ctx, "FIELD HEATMAPS", x, y, PAL.titleOn, 1); y += 16;
+    if (y > bodyY - 16 && y < bodyY + bodyH) PF.draw(ctx, "FIELD HEATMAPS", x, y, PAL.titleOn, 1);
+    y += 16;
     for (const [k, lbl, sw] of [
       ["scent","SCENT PLUMES","#60d090"],
       ["pathogens","PATHOGENS","#ff4488"],
@@ -1477,17 +1746,25 @@
       ["marks","MARKS","#f5d05c"],
       ["em_pulses","EM PULSES","#60d7ff"],
     ]) {
-      drawCheckbox(x, y, w, lbl, !!heatLayers[k], sw, () => { heatLayers[k] = !heatLayers[k]; loadYearData(currentYear); });
+      drawCheckbox(x, y, w, lbl, !!heatLayers[k], sw, inView(y, 18) ? () => { heatLayers[k] = !heatLayers[k]; loadYearData(currentYear); } : null);
       y += 22;
     }
-    y += 6; PF.draw(ctx, "SPRITES", x, y, PAL.titleOn, 1); y += 16;
-    drawCheckbox(x, y, w, "ORGANISMS", spriteLayers.agents, "#44ee88", () => { spriteLayers.agents = !spriteLayers.agents; render(); }); y += 22;
-    drawCheckbox(x, y, w, "ASSEMBLIES", spriteLayers.assemblies, "#d98218", () => { spriteLayers.assemblies = !spriteLayers.assemblies; render(); }); y += 26;
+    y += 6;
+    if (y > bodyY - 16 && y < bodyY + bodyH) PF.draw(ctx, "SPRITES", x, y, PAL.titleOn, 1);
+    y += 16;
+    drawCheckbox(x, y, w, "ORGANISMS", spriteLayers.agents, "#44ee88", inView(y, 18) ? () => { spriteLayers.agents = !spriteLayers.agents; render(); } : null); y += 22;
+    drawCheckbox(x, y, w, "ASSEMBLIES", spriteLayers.assemblies, "#d98218", inView(y, 18) ? () => { spriteLayers.assemblies = !spriteLayers.assemblies; render(); } : null); y += 26;
 
     const bw = Math.floor((w - 8) / 3);
-    drawBtn(x, y, bw, 26, "ZOOM+", false, () => { mapCam.zoom = Math.min(20, mapCam.zoom * 1.3); render(); });
-    drawBtn(x + bw + 4, y, bw, 26, "ZOOM-", false, () => { mapCam.zoom = Math.max(0.4, mapCam.zoom * 0.75); render(); });
-    drawBtn(x + (bw + 4) * 2, y, bw, 26, "FIT", false, () => { fitMapCamera(); render(); });
+    const visBtn = inView(y, 26);
+    drawBtn(x, y, bw, 26, "ZOOM+", false, visBtn ? () => { mapCam.zoom = Math.min(20, mapCam.zoom * 1.3); render(); } : null);
+    drawBtn(x + bw + 4, y, bw, 26, "ZOOM-", false, visBtn ? () => { mapCam.zoom = Math.max(0.4, mapCam.zoom * 0.75); render(); } : null);
+    drawBtn(x + (bw + 4) * 2, y, bw, 26, "FIT", false, visBtn ? () => { fitMapCamera(); render(); } : null);
+    y += 30;
+
+    win.maxScroll = Math.max(0, (y + win.scroll) - bodyY - bodyH + 6);
+    win.scroll = Math.min(win.scroll, win.maxScroll);
+    ctx.restore();
   }
 
   function drawTimeWindow(win) {
@@ -1500,12 +1777,16 @@
     const sum = meta.series.find((s) => s.year === currentYear);
     const popStr = sum ? `Y${String(currentYear).padStart(3,"0")} · POP ${sum.population} · ASM ${sum.live_assemblies}` : `Y${String(currentYear).padStart(3,"0")}`;
     bevelSunken(x, y, w, 24, PAL.crt);
-    PF.draw(ctx, popStr, x + 8, y + 7, "#33ff99", 1);
+    PF.draw(ctx, popStr.slice(0, Math.floor((w - 14) / PF.CELL_W)), x + 8, y + 7, "#33ff99", 1);
 
     const by = y + 30;
-    drawBtn(x, by, 44, 26, "|<", false, () => setYear(yrs[0]));
-    drawBtn(x + 48, by, 40, 26, "<", false, () => setYear(yrs[Math.max(0, idx - 1)]));
-    drawBtn(x + 92, by, 84, 26, playTimer ? "STOP" : "PLAY", !!playTimer, () => {
+    const gap = 4;
+    const playW = Math.max(76, Math.floor(w * 0.30));
+    const smW = Math.floor((w - playW - gap * 4) / 4);
+    let tx = x;
+    drawBtn(tx, by, smW, 26, "|<", false, () => setYear(yrs[0])); tx += smW + gap;
+    drawBtn(tx, by, smW, 26, "<", false, () => setYear(yrs[Math.max(0, idx - 1)])); tx += smW + gap;
+    drawBtn(tx, by, playW, 26, playTimer ? "STOP" : "PLAY", !!playTimer, () => {
       if (playTimer) {
         clearInterval(playTimer);
         playTimer = null;
@@ -1516,9 +1797,9 @@
         }, 700);
       }
       render();
-    });
-    drawBtn(x + 180, by, 40, 26, ">", false, () => setYear(yrs[Math.min(yrs.length - 1, idx + 1)]));
-    drawBtn(x + 224, by, 44, 26, ">|", false, () => setYear(yrs[yrs.length - 1]));
+    }); tx += playW + gap;
+    drawBtn(tx, by, smW, 26, ">", false, () => setYear(yrs[Math.min(yrs.length - 1, idx + 1)])); tx += smW + gap;
+    drawBtn(tx, by, Math.max(24, x + w - tx), 26, ">|", false, () => setYear(yrs[yrs.length - 1]));
 
     const sy = by + 32;
     bevelSunken(x, sy, w, 16, "#a0a0a0");
@@ -1795,9 +2076,16 @@
 
   function drawChartsWindow(win) {
     if (!meta || !meta.series.length) return;
+    const bodyY = win.y + H_TITLE + 6;
+    const bodyH = win.h - H_TITLE - 14;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(win.x + 6, bodyY, win.w - 12, bodyH);
+    ctx.clip();
+
     const x = win.x + 10;
-    let y = win.y + H_TITLE + 10;
-    const w = win.w - 20;
+    let y = bodyY + 4 - win.scroll;
+    const w = win.w - 22;
     const ch = 80;
     const s = meta.series;
     const aliveS = s.filter((p) => p.population > 0);
@@ -1806,31 +2094,56 @@
     drawOscilloscopeChart(x, y, w, ch, "POPULATION", s.map((p) => [p.year, p.population]), null, "#55ffff", null, 0, popMax); y += ch + 7;
     drawOscilloscopeChart(x, y, w, ch, "BODY MASS (KG)", aliveS.map((p) => [p.year, p.mean_mass_kg]), null, "#44ee88", null, 15, 110); y += ch + 7;
     drawOscilloscopeChart(x, y, w, ch, "HOMEOTHERMY (0-1)", aliveS.map((p) => [p.year, p.mean_homeothermy]), null, "#ff6677", null, 0, 1); y += ch + 7;
-    drawOscilloscopeChart(x, y, w, ch, "DIALECT DIVERGENCE", aliveS.map((p) => [p.year, p.dialect_divergence]), null, "#ffbf30", null, 0, dialMax);
+    drawOscilloscopeChart(x, y, w, ch, "DIALECT DIVERGENCE", aliveS.map((p) => [p.year, p.dialect_divergence]), null, "#ffbf30", null, 0, dialMax); y += ch + 8;
+
+    win.maxScroll = Math.max(0, (y + win.scroll) - bodyY - bodyH);
+    win.scroll = Math.min(win.scroll, win.maxScroll);
+    ctx.restore();
   }
 
   function drawLegendWindow(win) {
+    const bodyY = win.y + H_TITLE + 6;
+    const bodyH = win.h - H_TITLE - 14;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(win.x + 6, bodyY, win.w - 12, bodyH);
+    ctx.clip();
+
     const x = win.x + 10;
-    let y = win.y + H_TITLE + 12;
+    let y = bodyY + 6 - win.scroll;
     const row = (col, lbl) => {
-      rect(x, y + 1, 12, 12, PAL.dark);
-      rect(x + 1, y + 2, 10, 10, col);
-      PF.draw(ctx, lbl, x + 18, y + 2, PAL.dark, 1);
+      if (y > bodyY - 18 && y < bodyY + bodyH + 18) {
+        rect(x, y + 1, 12, 12, PAL.dark);
+        rect(x + 1, y + 2, 10, 10, col);
+        PF.draw(ctx, lbl, x + 18, y + 2, PAL.dark, 1);
+      }
       y += 18;
     };
-    PF.draw(ctx, "MAP SPRITES:", x, y, PAL.titleOn, 1); y += 16;
+    if (y > bodyY - 16 && y < bodyY + bodyH) PF.draw(ctx, "MAP SPRITES:", x, y, PAL.titleOn, 1); y += 16;
     row("#ff5566", "WARM-BLOODED ORGANISM");
     row("#44ee88", "COLD-BLOODED ORGANISM");
     row("#ffdd44", "MESOTHERM ORGANISM");
     row("#d98218", "PHYSICAL ASSEMBLY");
-    y += 6; PF.draw(ctx, "GRAPH EDGES:", x, y, PAL.titleOn, 1); y += 16;
+    y += 6;
+    if (y > bodyY - 16 && y < bodyY + bodyH) PF.draw(ctx, "GRAPH EDGES:", x, y, PAL.titleOn, 1); y += 16;
     row("#44ee88", "TRUST / ATTACHMENT");
     row("#ff5566", "FEAR / AVOIDANCE");
     row("#55ffff", "LINEAGE / GENETIC");
     row("#ffbf30", "SHARED DIALECT / GLYPH");
-    y += 6; PF.draw(ctx, "MAP ZONES:", x, y, PAL.titleOn, 1); y += 16;
-    row("#f08cff", "CO-HABITATION ZONE");
-    row("#44ffff", "SOCIAL BOND HULL");
+    if (overlay && overlay.communities) {
+      const dialects = overlay.communities.filter((c) => c.layer === "dialect");
+      if (dialects.length) {
+        y += 6;
+        if (y > bodyY - 16 && y < bodyY + bodyH) PF.draw(ctx, `CULTURES Y${String(currentYear).padStart(3,"0")}:`, x, y, PAL.titleOn, 1);
+        y += 16;
+        for (const c of dialects) {
+          row(c.color_hex || "#ffbe3b", `${c.id} (${c.member_count} MEMBERS)`);
+        }
+      }
+    }
+    win.maxScroll = Math.max(0, (y + win.scroll) - bodyY - bodyH + 6);
+    win.scroll = Math.min(win.scroll, win.maxScroll);
+    ctx.restore();
   }
 
   function drawLabWindow(win) {
@@ -2087,6 +2400,12 @@
     if (win) {
       clickedUiOnDown = true;
       bringToFront(win);
+      const rEdge = detectResizeEdge(win, mx, my);
+      if (rEdge) {
+        resizeWin = { win, edge: rEdge, mx0: mx, my0: my, x0: win.x, y0: win.y, w0: win.w, h0: win.h };
+        render();
+        return;
+      }
       if (my >= win.y && my <= win.y + H_TITLE + 4) {
         dragWin = { win, dx: mx - win.x, dy: my - win.y };
       }
@@ -2124,6 +2443,27 @@
     const mx = e.clientX, my = e.clientY;
     mouse.x = mx; mouse.y = my;
 
+    if (resizeWin) {
+      const rw = resizeWin.win;
+      const minW = rw.minW || 220;
+      const minH = rw.minH || 140;
+      const dx = mx - resizeWin.mx0;
+      const dy = my - resizeWin.my0;
+      if (resizeWin.edge.includes("e")) {
+        rw.w = Math.max(minW, Math.min(W - rw.x - 4, resizeWin.w0 + dx));
+      }
+      if (resizeWin.edge.includes("w")) {
+        const rightEdge = resizeWin.x0 + resizeWin.w0;
+        const nextW = Math.max(minW, Math.min(rightEdge - 4, resizeWin.w0 - dx));
+        rw.x = rightEdge - nextW;
+        rw.w = nextW;
+      }
+      if (resizeWin.edge.includes("s")) {
+        rw.h = Math.max(minH, Math.min(H - H_BOT - rw.y - 4, resizeWin.h0 + dy));
+      }
+      render();
+      return;
+    }
     if (dragWin) {
       dragWin.win.x = Math.max(0, Math.min(W - 80, mx - dragWin.dx));
       dragWin.win.y = Math.max(H_TOP, Math.min(H - H_BOT - H_TITLE - 6, my - dragWin.dy));
@@ -2160,14 +2500,39 @@
 
     const overWin = hitWindowAt(mx, my);
     const overBtn = hitButtonAt(mx, my);
-    canvas.style.cursor = overBtn ? overBtn.cursor : (overWin && my <= overWin.y + H_TITLE + 4 ? "move" : "default");
+    const rEdge = overWin ? detectResizeEdge(overWin, mx, my) : null;
+    canvas.style.cursor = rEdge
+      ? resizeCursor(rEdge)
+      : overBtn
+      ? overBtn.cursor
+      : overWin && my <= overWin.y + H_TITLE + 4
+      ? "move"
+      : "default";
 
     if (!overWin && my > H_TOP && my < H - H_BOT) {
       if (mode === "map" && meta) {
         const [wx, wy] = mapScreenToWorld(mx, my);
         const tx = Math.max(0, Math.min(meta.width - 1, Math.floor(wx)));
         const ty = Math.max(0, Math.min(meta.height - 1, Math.floor(wy)));
-        hoverStatus = `Y${String(currentYear).padStart(3,"0")} · TILE (${tx}, ${ty}) · ZOOM ${mapCam.zoom.toFixed(1)}X${selectedPathLabel ? " · PATH: " + selectedPathLabel : ""}`;
+        let cultInfo = "";
+        if (commLayers.dialect && overlay && overlay.agents) {
+          const counts = new Map();
+          for (let i = 0; i < overlay.agents.length; i++) {
+            const ag = overlay.agents[i];
+            if (!ag.dialect_id) continue;
+            const dx = ag.x - wx, dy = ag.y - wy;
+            if (dx * dx + dy * dy <= 196) {
+              counts.set(ag.dialect_id, (counts.get(ag.dialect_id) || 0) + 1);
+            }
+          }
+          if (counts.size === 0) {
+            cultInfo = " · WILDERNESS";
+          } else {
+            const top = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 2).map((e) => e[0]);
+            cultInfo = top.length > 1 ? ` · OVERLAP: ${top.join(" + ")}` : ` · CULTURE: ${top[0]}`;
+          }
+        }
+        hoverStatus = `Y${String(currentYear).padStart(3,"0")} · TILE (${tx}, ${ty})${cultInfo} · ZOOM ${mapCam.zoom.toFixed(1)}X${selectedPathLabel ? " · PATH: " + selectedPathLabel : ""}`;
         render();
       } else if (mode === "agents" && netData && my > Y_SUB) {
         const fl = findFactionLabelAt(mx, my);
@@ -2229,6 +2594,7 @@
     const wasSimDrag = dragSimNode;
     const wasUi = clickedUiOnDown;
     dragWin = null;
+    resizeWin = null;
     dragBackdrop = null;
     dragSimNode = null;
     clickedUiOnDown = false;

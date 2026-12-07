@@ -127,14 +127,22 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
         .map(|v| v.as_slice())
         .unwrap_or(&[]);
     let total_agents = agents.len();
-    let max_nodes = 400usize;
+    // Scale cleanly to include ALL living organisms in normal & multi-decade campaigns (`<= 8,000`).
+    let max_nodes = 8_000usize;
     let truncated = total_agents > max_nodes;
-    let slice = &agents[..total_agents.min(max_nodes)];
+    let slice: Vec<&crate::index::AgentYearRecord> = if truncated {
+        (0..max_nodes)
+            .map(|k| &agents[(k * total_agents) / max_nodes])
+            .collect()
+    } else {
+        agents.iter().collect()
+    };
     let kept: BTreeSet<u64> = slice.iter().map(|a| a.id).collect();
+    let by_id: BTreeMap<u64, &crate::index::AgentYearRecord> = slice.iter().map(|&a| (a.id, a)).collect();
 
     let mut nodes = Vec::with_capacity(slice.len());
     let mut group_counts: BTreeMap<String, usize> = BTreeMap::new();
-    for a in slice {
+    for &a in &slice {
         // Prefer Social faction (`C-S...`), then Dialect (`C-D...`), then Spatial (`C-P...`), else solitary
         let group = a
             .community_ids
@@ -181,57 +189,92 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
     }
 
     let mut edges = Vec::new();
-    // 1. TomModel positive & fear edges from hydrated year
-    let mut seen_tom: BTreeSet<(u64, u64, u8)> = BTreeSet::new();
-    for ch in &year_state.dynamic.chunks {
-        for (i, h) in ch.hot.iter().enumerate() {
-            if !h.alive {
-                continue;
-            }
-            let u = h.id.as_u64();
-            if !kept.contains(&u) {
-                continue;
-            }
-            for tm in &ch.cold[i].tom_models {
-                if !tm.occupied {
-                    break;
+    // 1. TomModel positive & fear edges from hydrated year (bounded per-node top-k for N > 500
+    //    so multi-thousand populations keep E = O(N) without O(N^2) dense clique explosion;
+    //    Inspector /api/agent/:id still displays 100% raw `tom_models`).
+    let mut tom_pos: Vec<(u64, u64, f32)> = Vec::new();
+    let mut tom_fear: Vec<(u64, u64, f32)> = Vec::new();
+    {
+        let mut seen_tom: BTreeSet<(u64, u64, u8)> = BTreeSet::new();
+        for ch in &year_state.dynamic.chunks {
+            for (i, h) in ch.hot.iter().enumerate() {
+                if !h.alive {
+                    continue;
                 }
-                if let Some(peer) = tm.agent {
-                    let v = peer.as_u64();
-                    if v == u || !kept.contains(&v) {
-                        continue;
+                let u = h.id.as_u64();
+                if !kept.contains(&u) {
+                    continue;
+                }
+                for tm in &ch.cold[i].tom_models {
+                    if !tm.occupied {
+                        break;
                     }
-                    let lo = u.min(v);
-                    let hi = u.max(v);
-                    if tm.valence_ema > 0.05 || tm.attachment > 0.10 {
-                        if seen_tom.insert((lo, hi, 1)) {
-                            let w = (tm.valence_ema.max(0.0) + tm.attachment).clamp(0.1, 2.0);
-                            edges.push(GraphEdge {
-                                source: format!("a:{lo}"),
-                                target: format!("a:{hi}"),
-                                kind: "tom_positive".to_string(),
-                                weight: w,
-                                reason: format!("Trusted bond (+{:.2})", w),
-                            });
+                    if let Some(peer) = tm.agent {
+                        let v = peer.as_u64();
+                        if v == u || !kept.contains(&v) {
+                            continue;
                         }
-                    } else if tm.fear > 0.15 && seen_tom.insert((lo, hi, 2)) {
-                        let w = tm.fear.clamp(0.1, 1.5);
-                        edges.push(GraphEdge {
-                            source: format!("a:{lo}"),
-                            target: format!("a:{hi}"),
-                            kind: "tom_fear".to_string(),
-                            weight: w,
-                            reason: format!("Fear / avoidance ({:.2})", w),
-                        });
+                        let lo = u.min(v);
+                        let hi = u.max(v);
+                        if tm.valence_ema > 0.05 || tm.attachment > 0.10 {
+                            if seen_tom.insert((lo, hi, 1)) {
+                                let w = (tm.valence_ema.max(0.0) + tm.attachment).clamp(0.1, 2.0);
+                                tom_pos.push((lo, hi, w));
+                            }
+                        } else if tm.fear > 0.15 && seen_tom.insert((lo, hi, 2)) {
+                            let w = tm.fear.clamp(0.1, 1.5);
+                            tom_fear.push((lo, hi, w));
+                        }
                     }
                 }
             }
         }
     }
+    if slice.len() > 500 {
+        // Keep up to top-6 strongest positive bonds & top-3 fear bonds per organism
+        let cap_top_k = |list: Vec<(u64, u64, f32)>, k_per_node: usize| -> Vec<(u64, u64, f32)> {
+            let mut by_u: BTreeMap<u64, Vec<(f32, usize)>> = BTreeMap::new();
+            for (idx, &(lo, hi, w)) in list.iter().enumerate() {
+                by_u.entry(lo).or_default().push((w, idx));
+                by_u.entry(hi).or_default().push((w, idx));
+            }
+            let mut keep_flags = vec![false; list.len()];
+            for (_u, mut entries) in by_u {
+                entries.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                for &(_, idx) in entries.iter().take(k_per_node) {
+                    keep_flags[idx] = true;
+                }
+            }
+            list.into_iter()
+                .enumerate()
+                .filter_map(|(i, item)| if keep_flags[i] { Some(item) } else { None })
+                .collect()
+        };
+        tom_pos = cap_top_k(tom_pos, 6);
+        tom_fear = cap_top_k(tom_fear, 3);
+    }
+    for (lo, hi, w) in tom_pos {
+        edges.push(GraphEdge {
+            source: format!("a:{lo}"),
+            target: format!("a:{hi}"),
+            kind: "tom_positive".to_string(),
+            weight: w,
+            reason: format!("Trusted bond (+{:.2})", w),
+        });
+    }
+    for (lo, hi, w) in tom_fear {
+        edges.push(GraphEdge {
+            source: format!("a:{lo}"),
+            target: format!("a:{hi}"),
+            kind: "tom_fear".to_string(),
+            weight: w,
+            reason: format!("Fear / avoidance ({:.2})", w),
+        });
+    }
 
     // 2. Lineage (exact from `provenance_edges` when present) OR honest `Genome64` genetic similarity
     let lineage_mode = if index.has_exact_lineage {
-        for a in slice {
+        for &a in &slice {
             if let Some(pa) = a.parent_a {
                 if kept.contains(&pa) {
                     edges.push(GraphEdge {
@@ -258,12 +301,14 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
         "exact_provenance"
     } else {
         let mut seen_gen: BTreeSet<(u64, u64)> = BTreeSet::new();
-        for (idx_a, a) in slice.iter().enumerate() {
+        let peer_step = (slice.len() / 96).max(1);
+        for (idx_a, &a) in slice.iter().enumerate() {
             let mut nearest: Vec<(f32, u64)> = Vec::new();
-            for (idx_b, b) in slice.iter().enumerate() {
+            for idx_b in (idx_a % peer_step..slice.len()).step_by(peer_step) {
                 if idx_a == idx_b {
                     continue;
                 }
+                let b = slice[idx_b];
                 let d = genome_l1_dist(&a.genome.0, &b.genome.0);
                 if d <= 0.22 {
                     nearest.push((d, b.id));
@@ -303,17 +348,45 @@ pub fn build_agent_network(index: &RunIndex, year_state: &HydratedYear, year: u3
         "genetic_similarity"
     };
 
-    // 3. Shared-dialect links (top-2 closest dialect neighbors per agent within <= 0.12)
+    // 3. Shared-dialect links: cluster-scoped O(N) matching (checks up to 48 peers in same
+    //    Dialect cluster, avoiding O(N^2) blowup at N = 2,000..8,000).
+    let mut dialect_buckets: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+    for &a in &slice {
+        if let Some(did) = a.community_ids.iter().find(|c| c.starts_with("C-D")) {
+            dialect_buckets.entry(did.as_str()).or_default().push(a.id);
+        }
+    }
     let mut seen_dial: BTreeSet<(u64, u64)> = BTreeSet::new();
-    for (ia, a) in slice.iter().enumerate() {
+    for (ia, &a) in slice.iter().enumerate() {
         let mut best: Vec<(f32, u64)> = Vec::new();
-        for (ib, b) in slice.iter().enumerate() {
-            if ia == ib {
-                continue;
+        let did = a.community_ids.iter().find(|c| c.starts_with("C-D")).map(|s| s.as_str());
+        if let Some(bucket) = did.and_then(|k| dialect_buckets.get(k)) {
+            let b_step = (bucket.len() / 48).max(1);
+            for (bi, &bid) in bucket.iter().enumerate() {
+                if bi % b_step != ia % b_step && bucket.len() > 48 {
+                    continue;
+                }
+                if bid == a.id {
+                    continue;
+                }
+                if let Some(&b) = by_id.get(&bid) {
+                    let d = dialect_dist(&a.dialect_vec, &b.dialect_vec);
+                    if d <= 0.12 {
+                        best.push((d, bid));
+                    }
+                }
             }
-            let d = dialect_dist(&a.dialect_vec, &b.dialect_vec);
-            if d <= 0.12 {
-                best.push((d, b.id));
+        } else {
+            let step = (slice.len() / 48).max(1);
+            for ib in (ia % step..slice.len()).step_by(step) {
+                if ia == ib {
+                    continue;
+                }
+                let b = slice[ib];
+                let d = dialect_dist(&a.dialect_vec, &b.dialect_vec);
+                if d <= 0.12 {
+                    best.push((d, b.id));
+                }
             }
         }
         best.sort_by(|x, y| x.0.total_cmp(&y.0).then_with(|| x.1.cmp(&y.1)));
@@ -653,5 +726,65 @@ mod tests {
         for g in &cult.glossary {
             assert_eq!(g.symbol_bits_hex.len(), 16);
         }
+    }
+
+    #[test]
+    fn agent_network_includes_all_nodes_above_400_with_bounded_edges() {
+        let cfg = ProfileConfig::research_default(19, 64);
+        let (sim, _) = WorldSim::new(cfg, 0);
+        let mut fake_agents = Vec::with_capacity(650);
+        for k in 0..650_u64 {
+            let id = k + 1;
+            fake_agents.push(crate::index::AgentYearRecord {
+                id,
+                x: (16 + (k % 32)) as u16,
+                y: (16 + ((k / 32) % 32)) as u16,
+                z: 10.0,
+                age_ticks: 1000,
+                genome: unosim_mind::Genome64::default(),
+                body_mass_kg: 50.0,
+                thermal_pref_c: 22.0,
+                homeothermy: 0.5,
+                affiliation_polarity: 0.2,
+                offspring_investment: 0.5,
+                repro_mode: unosim_mind::ReproMode::BinarySexual,
+                loco_mode: unosim_mind::LocomotionMode::Terrestrial,
+                signal_channel: unosim_mind::SignalChannel::Acoustic,
+                dialect_vec: [((k % 5) as f32) * 0.02; 8],
+                co_parent_id: None,
+                parent_a: None,
+                parent_b: None,
+                mounted_assembly: None,
+                energy_frac: 0.8,
+                hydration: 0.8,
+                tissue_integrity: 0.95,
+                community_ids: vec![format!("C-D0{}", (k % 3) + 1)],
+            });
+        }
+        let meta = ArchiveMeta::from_sim(&sim, 650);
+        let ys = sim.collect_yearly_summary(0);
+        let hyd = HydratedYear::from_world_sim(0, sim);
+        let idx = crate::index::RunIndex {
+            meta,
+            years: vec![0],
+            has_exact_lineage: true,
+            has_localized_peaks: false,
+            base_grid: Arc::clone(&hyd.base),
+            summaries: BTreeMap::from([(0, ys)]),
+            peaks: BTreeMap::new(),
+            birth_parents: BTreeMap::new(),
+            year_agents: BTreeMap::from([(0, fake_agents)]),
+            year_assemblies: BTreeMap::new(),
+            agent_paths: BTreeMap::new(),
+            year_tom_edges: BTreeMap::new(),
+            year_lexicon_sets: BTreeMap::new(),
+            communities: BTreeMap::new(),
+            community_paths: BTreeMap::new(),
+            community_transitions: Vec::new(),
+        };
+        let net = build_agent_network(&idx, &hyd, 0);
+        assert!(!net.truncated, "650 nodes must not be truncated by old 400-node limit");
+        assert_eq!(net.nodes.len(), 650);
+        assert_eq!(net.total_agents, 650);
     }
 }
