@@ -1,0 +1,16 @@
+[package]
+name = "auton-gpu"
+description = "Optional wgpu/WGSL compute backend for auton CA physics and reactive agent execution"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+auton-core.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+
+[dev-dependencies]
+proptest = "1"

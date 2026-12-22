@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+title: "auton: Emergent Artificial Life & Cultural Evolution Simulator"
+message: "If you use this software in academic work, please cite it using this metadata."
+type: software
+authors:
+  - family-names: "Moon"
+    given-names: "Sae-Jin"
+repository-code: "https://github.com/saejin-moon/auton"
+license: "MIT OR Apache-2.0"
+version: "0.1.0"
+keywords:
+  - artificial life
+  - agent-based simulation
+  - cultural evolution
+  - cellular automata
+  - rust

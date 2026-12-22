@@ -1,0 +1,28 @@
+[package]
+name = "auton-translate"
+description = "Archive inspection, world synopsis, streaming Parquet export, and local web viewer for auton"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+auton-core.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zstd.workspace = true
+axum.workspace = true
+tokio.workspace = true
+maud.workspace = true
+parquet.workspace = true
+arrow-array.workspace = true
+arrow-schema.workspace = true
+
+[dev-dependencies]
+proptest = "1"
+auton-sim.workspace = true

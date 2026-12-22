@@ -1,27 +1,34 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/unosim-core",
-    "crates/unosim-ca",
-    "crates/unosim-mind",
-    "crates/unosim-worldgen",
-    "crates/unosim-sim",
-    "crates/unosim-translate",
-    "crates/unosim-cli",
+    "crates/auton-core",
+    "crates/auton-ca",
+    "crates/auton-mind",
+    "crates/auton-worldgen",
+    "crates/auton-sim",
+    "crates/auton-gpu",
+    "crates/auton-translate",
+    "crates/auton-cli",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+authors = ["Sae-Jin Moon"]
+repository = "https://github.com/saejin-moon/auton"
+readme = "README.md"
+keywords = ["alife", "simulation", "agent-based-model", "artificial-life", "cultural-evolution"]
+categories = ["simulation", "science"]
 
 [workspace.dependencies]
-unosim-core = { path = "crates/unosim-core" }
-unosim-ca = { path = "crates/unosim-ca" }
-unosim-mind = { path = "crates/unosim-mind" }
-unosim-worldgen = { path = "crates/unosim-worldgen" }
-unosim-sim = { path = "crates/unosim-sim" }
-unosim-translate = { path = "crates/unosim-translate" }
+auton-core = { path = "crates/auton-core" }
+auton-ca = { path = "crates/auton-ca" }
+auton-mind = { path = "crates/auton-mind" }
+auton-worldgen = { path = "crates/auton-worldgen" }
+auton-sim = { path = "crates/auton-sim" }
+auton-gpu = { path = "crates/auton-gpu" }
+auton-translate = { path = "crates/auton-translate" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -30,9 +37,20 @@ zstd = "0.13"
 blake3 = "1.5"
 rayon = "1.10"
 clap = { version = "4.5", features = ["derive"] }
+wgpu = "28"
+bytemuck = { version = "1.25", features = ["derive"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
-bitflags = { version = "2.6", features = ["serde"] }
 libm = "0.2"
 axum = "0.7"
-tokio = { version = "1", features = ["rt", "net", "macros"] }
+tokio = { version = "1", features = ["rt", "net", "macros", "sync", "time"] }
 maud = { version = "0.26", features = ["axum"] }
+mimalloc = "0.1.52"
+parquet = { version = "60.2.0", default-features = false, features = ["arrow", "zstd"] }
+arrow-array = "60.2.0"
+arrow-schema = "60.2.0"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"

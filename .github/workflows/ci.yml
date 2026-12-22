@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Build release workspace
+        run: cargo build --release --workspace --locked
+      - name: Check clippy (lib targets)
+        run: cargo clippy --workspace --lib --locked -- -D warnings
+      - name: Run unit and integration tests
+        run: cargo test --release --workspace --locked
+      - name: Run soundness suite
+        run: ./target/release/auton soundness --size 64 --agents 40
+      - name: Validate viewer assets
+        run: |
+          node --check crates/auton-translate/assets/font5x7.js
+          node --check crates/auton-translate/assets/sim90s.js

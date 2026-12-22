@@ -1,0 +1,21 @@
+[package]
+name = "auton-core"
+description = "Core deterministic RNG, IDs, math primitives, config, and clock types for auton"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+serde.workspace = true
+bincode.workspace = true
+zstd.workspace = true
+blake3.workspace = true
+libm.workspace = true
+
+[dev-dependencies]
+proptest = "1"

@@ -1,0 +1,35 @@
+[package]
+name = "auton-cli"
+description = "Headless CLI runner, profiler, ablation batch runner, Parquet exporter, and web viewer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[[bin]]
+name = "auton"
+path = "src/main.rs"
+
+[dependencies]
+auton-core.workspace = true
+auton-ca.workspace = true
+auton-mind.workspace = true
+auton-worldgen.workspace = true
+auton-sim.workspace = true
+auton-translate.workspace = true
+auton-gpu.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+rayon.workspace = true
+mimalloc.workspace = true
+parquet.workspace = true
+arrow-array.workspace = true
+arrow-schema.workspace = true
+
+[dev-dependencies]
+proptest = "1"

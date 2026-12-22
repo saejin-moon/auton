@@ -1,4 +1,5 @@
 /target/
+/runs/
 **/*.rs.bk
 *.sqlite
 *.sqlite-wal
@@ -6,5 +7,6 @@
 *.db
 *.zst
 *.snap
+*.parquet
 .DS_Store
 .superpowers/

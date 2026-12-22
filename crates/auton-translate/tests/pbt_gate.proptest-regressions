@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 2b88d57a76331caedd440b284384b5981d97616e59828675b824c34b6bf30c63 # shrinks to meta = RunMeta { schema_version: 2, world_seed: 0, grid_width: 16, grid_height: 16, tile_meters: 4.0, profile: ResearchSweep, initial_agents: 1, climate: ClimateSummary { warm_edge_temp_c: 30.0, lat_temp_span_c: 40.0, wind_from_east: false, axial_tilt_deg: 23.5 }, ablations: AblationConfig { ablate_empowerment: false, ablate_curiosity: false, ablate_grammar: false, ablate_signals: false, ablate_imitation: false, ablate_tom: false, ablate_affiliation: false, ablate_pathogens: false, ablate_passes: false, ablate_beacon: false } }, years = 1, out_name = "A"
