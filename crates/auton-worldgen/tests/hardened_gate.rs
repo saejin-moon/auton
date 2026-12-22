@@ -1,24 +1,8 @@
-//! Stage 3B Blind Test-Hardener gate for `auton-worldgen`.
+//! mutation-hardening tests for `auton-worldgen`
 //!
-//! Mutant mapping:
-//! - **M10** (`estimate_transient_bytes`, `PER_CELL_BYTES: 27 -> 26`):
-//!   KILLED by `m10_estimate_transient_bytes_exact_formula` and
-//!   `m10_validate_with_limits_enforces_exact_27_byte_floor`.
-//! - **M13** (`priority_flood_fill`, `if nz <= cur_e` -> `if nz < cur_e`):
-//!   `priority_flood_fill` is private. The public API tests below verify
-//!   drainage monotonicity, zero interior sinks, river discharge properties,
-//!   and flat-plateau neighbor invariants across generated `64x64` and
-//!   `128x128` worlds. Note: on continuous fBM-derived terrain with random
-//!   uplift, exact `nz == cur_e` flat plateaus between adjacent interior cells
-//!   may rarely or never occur, in which case `<=` vs `<` can be observationally
-//!   equivalent on those seeds unless a sink-fill raises two cells to the exact
-//!   same elevation.
-//! - **M14** (`classify_biome`, `if elev_m <= 0.0` -> `if elev_m < 0.0`):
-//!   EQUIVALENT / UNREACHABLE via the public API. `classify_biome` is private,
-//!   and generated tile elevations stay strictly `>= 0.5` m (land) or
-//!   `<= -0.5` m (ocean), so `elev_m == 0.0` is never produced. The test
-//!   `m14_generated_tiles_avoid_zero_elevation_boundary` records this invariant
-//!   on generated worlds.
+//! - m10 (`PER_CELL_BYTES: 27 -> 26`): killed by exact formula & limit tests
+//! - m13 (`priority_flood_fill` `<=` vs `<`): private; checked via public drainage/sink invariants
+//! - m14 (`classify_biome` `<= 0.0` vs `< 0.0`): private; generated elevations skip `(-0.5, 0.5)`
 
 use auton_worldgen::{
     Biome, WorldgenConfig, WorldgenError, WorldgenLimits, estimate_transient_bytes, generate_world,
@@ -32,7 +16,7 @@ fn m10_estimate_transient_bytes_exact_formula() {
     assert_eq!(estimate_transient_bytes(0, 64), 0);
     assert_eq!(estimate_transient_bytes(64, 0), 0);
 
-    // Non-multiple-of-8 cell counts pin the bitset `n.div_ceil(8)` term.
+    // non-multiple-of-8 counts pin `n.div_ceil(8)`
     assert_eq!(estimate_transient_bytes(1, 1), EXPECTED_PER_CELL_BYTES + 1);
     assert_eq!(
         estimate_transient_bytes(3, 3),
@@ -190,8 +174,7 @@ fn m13_drainage_monotonicity_and_discharge_on_generated_worlds() {
             cfg.seed, cfg.width, cfg.height, cfg.seal_passes
         );
 
-        // Verify all generated river discharges are finite and non-negative,
-        // and that the grid peak matches the summary peak.
+        // check discharges are finite/non-negative and grid max matches summary
         let mut max_q = 0.0f32;
         for y in 0..cfg.height as usize {
             for x in 0..cfg.width as usize {
@@ -212,10 +195,7 @@ fn m13_drainage_monotonicity_and_discharge_on_generated_worlds() {
 
 #[test]
 fn m14_generated_tiles_avoid_zero_elevation_boundary() {
-    // M14 (`classify_biome`: `if elev_m <= 0.0` -> `if elev_m < 0.0`) is inside
-    // a private helper. Publicly generated tiles strictly avoid the (-0.5, 0.5)
-    // band around 0.0 m, making `<= 0.0` vs `< 0.0` unreachable/equivalent via
-    // the public API.
+    // generated tiles skip (-0.5, 0.5), so `<= 0.0` vs `< 0.0` in classify_biome is unreachable
     let cfg = WorldgenConfig {
         width: 128,
         height: 128,

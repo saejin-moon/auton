@@ -1,4 +1,4 @@
-//! Counterfactual lab diffing (`--compare`) and CLI repro command formatting.
+//! counterfactual lab diffing (`--compare`) and cli repro command formatting
 
 use crate::types::{RunIndex, RunMeta};
 use auton_core::ProfileKind;

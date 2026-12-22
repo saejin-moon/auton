@@ -1,4 +1,4 @@
-//! Agent constellation and culture network graph builders.
+//! agent constellation and culture network graph builders
 
 use crate::cluster::cluster_color;
 use crate::svg::render_glyph_svg;
@@ -269,7 +269,7 @@ pub fn build_culture_network(year_state: &HydratedYear, year: u32) -> CultureNet
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
 
-    // Map agent -> community IDs
+    // map agent -> community ids
     let mut agent_comms: BTreeMap<u64, Vec<String>> = BTreeMap::new();
     for c in &year_state.communities {
         let color_hex = cluster_color(&c.id).1.to_string();
@@ -294,7 +294,7 @@ pub fn build_culture_network(year_state: &HydratedYear, year: u32) -> CultureNet
         }
     }
 
-    // Aggregate symbol bearers & communities
+    // aggregate symbol bearers & communities
     let mut sym_bearers: BTreeMap<u64, (usize, BTreeSet<String>)> = BTreeMap::new();
     for (&aid, syms) in &year_state.lex_sets {
         let comms = agent_comms.get(&aid);

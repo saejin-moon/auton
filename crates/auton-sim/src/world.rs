@@ -1,6 +1,4 @@
-//! Deterministic two-phase barrier world simulation engine.
-//!
-//! Zero `unsafe` code, zero global mutable state, zero `thread_local!`.
+//! deterministic two-phase barrier world simulation engine
 
 use crate::archive::{
     ArchiveMetaExt, AsyncArchiveWriterInner, IframeStateInner, WorldArchiveInner,
@@ -36,7 +34,6 @@ const VERB_DEATH: u8 = 0xFE;
 
 const WHEEL_HORIZON: usize = 256;
 
-/// Serializable aggregate counters stored in keyframes and headers.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SimCounters {
     pub start_population: usize,
@@ -61,7 +58,7 @@ pub struct SimCounters {
     pub peak_pathogen_load: f32,
 }
 
-/// Serializable dynamic snapshot payload (omitting deterministic static base terrain).
+/// omits deterministic static base terrain
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorldSnapshotPayload {
     pub tick: Tick,
@@ -77,7 +74,7 @@ pub struct WorldSnapshotPayload {
     pub em_pulse_energy: f32,
 }
 
-/// Snapshot header payload (everything except chunk payloads).
+/// everything except chunk payloads
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorldHeaderPayload {
     pub tick: Tick,
@@ -92,7 +89,6 @@ pub struct WorldHeaderPayload {
     pub em_pulse_energy: f32,
 }
 
-/// Internal deterministic world simulation engine.
 pub struct WorldSimInner {
     pub config: ProfileConfig,
     pub tick: Tick,
@@ -109,7 +105,6 @@ pub struct WorldSimInner {
     pub em_pulse_energy: f32,
 }
 
-/// Generate a deterministic `DirtySparseGrid` using only `auton-ca` and `auton-core::DetRng`.
 fn build_deterministic_grid(config: &ProfileConfig) -> Result<DirtySparseGrid, SimError> {
     let w = u16::try_from(config.grid_width).map_err(|_| SimError::InvalidGridDimensions {
         width: config.grid_width,
@@ -336,7 +331,6 @@ impl WorldSimInner {
             .map_err(|e| SimError::NonFiniteState { context: e.to_string() })?;
         h.update(&peaks_bytes);
 
-        // Canonical sorted chunks & agents
         for chunk in &self.chunks {
             h.update(&chunk.chunk_idx.to_le_bytes());
             h.update(&(chunk.hot.len() as u32).to_le_bytes());
@@ -369,7 +363,6 @@ impl WorldSimInner {
             }
         }
 
-        // Active CA chunks in index order
         for (idx, opt_chunk) in self.grid.active_chunks.iter().enumerate() {
             if let Some(c) = opt_chunk {
                 h.update(&(idx as u32).to_le_bytes());
@@ -405,7 +398,6 @@ impl WorldSimInner {
             }
         }
 
-        // Assemblies sorted by id
         h.update(&(self.assemblies.len() as u32).to_le_bytes());
         for asm in &self.assemblies {
             let ab = bincode::serialize(asm)
@@ -506,7 +498,7 @@ impl WorldSimInner {
         mut prov: Option<&mut ProvenanceRing>,
         mut prof: Option<&mut StepProfile>,
     ) -> Result<(), SimError> {
-        // Phase 0 — Clock, Wheel Drain & Environment
+        // phase 0: clock, wheel drain, environment
         let t0 = prof.is_some().then(Instant::now);
         let next_tick = self.tick.checked_next().map_err(|_| SimError::TickOverflow)?;
         self.tick = next_tick;
@@ -521,7 +513,7 @@ impl WorldSimInner {
             .drain_tick_into(t, due_scratch)
             .map_err(|e| SimError::NonFiniteState { context: e.to_string() })?;
 
-        // Filter stale tokens and track due IDs (stay in sync with pending_wakes)
+        // drop stale tokens not matching pending_wakes
         let mut due_set: BTreeSet<AgentId> = BTreeSet::new();
         for &id in due_scratch.iter() {
             if self.agent_pool.contains(id) && self.pending_wakes.get(&id) == Some(&t) {
@@ -536,7 +528,6 @@ impl WorldSimInner {
             p.wheel_drain_ns = p.wheel_drain_ns.saturating_add(start.elapsed().as_nanos() as u64);
         }
 
-        // CA Physics on hour/day boundaries
         let t_ca = prof.is_some().then(Instant::now);
         if is_hour || is_day {
             let peaks = self.grid.step_active_physics_with_peaks(
@@ -583,7 +574,7 @@ impl WorldSimInner {
             p.ca_physics_ns = p.ca_physics_ns.saturating_add(start.elapsed().as_nanos() as u64);
         }
 
-        // Phase 1 — Disjoint Per-Chunk Execution (zero unsafe, safe Rayon par_iter_mut)
+        // phase 1: disjoint per-chunk execution
         let t_p1 = prof.is_some().then(Instant::now);
         let grid_w = self.grid.width;
         let grid_h = self.grid.height;
@@ -657,7 +648,7 @@ impl WorldSimInner {
             out
         };
 
-        // Strictly canonical order by ascending chunk_idx
+        // canonical order by ascending chunk_idx
         outputs.sort_by_key(|o| o.chunk_idx);
 
         if let (Some(p), Some(start)) = (prof.as_deref_mut(), t_p1) {
@@ -666,7 +657,7 @@ impl WorldSimInner {
                 .saturating_add(start.elapsed().as_nanos() as u64);
         }
 
-        // Phase 1 Barrier — Canonical Sorted Reduction
+        // phase 1 barrier: canonical sorted reduction
         let t_bar = prof.is_some().then(Instant::now);
         let mut all_dead: Vec<(AgentId, u64)> = Vec::new();
         let mut all_migrations: Vec<(AgentId, u32, HotAgentState, AgentMind)> = Vec::new();
@@ -755,7 +746,7 @@ impl WorldSimInner {
         all_migrations.sort_by_key(|(id, _, _, _)| *id);
         for (id, dest_chunk, hot, mind) in all_migrations {
             if let Some(dst) = self.chunks.get_mut(dest_chunk as usize) {
-                // Wake nearby dormant residents within ENCOUNTER_INTERRUPT_DIST
+                // wake nearby dormant residents on arrival
                 for peer in &mut dst.hot {
                     if peer.alive()
                         && manhattan_dist(hot.x, hot.y, peer.x, peer.y) <= ENCOUNTER_INTERRUPT_DIST
@@ -821,7 +812,7 @@ impl WorldSimInner {
                 .saturating_add(start.elapsed().as_nanos() as u64);
         }
 
-        // Phase 2 — GlobalSync
+        // phase 2: global sync
         let t_asm = prof.is_some().then(Instant::now);
         if is_hour && !is_day {
             self.em_pulse_energy = sanitize_f32(self.em_pulse_energy * 0.5, 0.0);
@@ -852,7 +843,7 @@ impl WorldSimInner {
                 .saturating_add(start.elapsed().as_nanos() as u64);
         }
 
-        // Schedule reschedules sorted canonically by (target_tick, AgentId), keeping earliest wake per agent
+        // keep earliest wake per agent, then schedule in canonical (tick, id) order
         let t_res = prof.is_some().then(Instant::now);
         all_reschedules.sort_by_key(|&(tick, id)| (id, tick));
         all_reschedules.dedup_by_key(|entry| entry.1);
@@ -1356,7 +1347,6 @@ where
     };
     let writer = AsyncArchiveWriterInner::spawn(arch);
 
-    // If starting fresh, persist year 0.
     if !opts.resume || (start_year == 0 && sim.tick.get() == 0 && !mid_year) {
         let y0 = sim.collect_yearly_summary(0)?;
         let payload =

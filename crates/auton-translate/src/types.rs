@@ -1,4 +1,4 @@
-//! Unified error type, serde helpers, and decoupled public DTOs for `auton-translate`.
+//! error type, serde helpers, and public dtos for `auton-translate`
 
 use crate::cluster::{ClusterTransition, CommunityCluster};
 use crate::store::RunSlot;
@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-/// Unified error type replacing legacy `Result<_, String>` across `auton-translate`.
 #[derive(Debug)]
 pub enum TranslateError {
     Io(std::io::Error),

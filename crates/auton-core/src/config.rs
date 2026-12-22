@@ -1,18 +1,15 @@
-//! Simulation scale, counterfactual ablation, and profile configuration.
+//! scale, ablation, and profile config
 
 use core::fmt;
 use serde::{Deserialize, Serialize};
 
-/// Validation errors for [`ScaleConfig`] and [`ProfileConfig`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConfigError {
-    /// `tile_meters` must be finite and strictly positive.
+    /// `tile_meters` must be finite and > 0
     InvalidTileMeters(f32),
-    /// `chunk_size` must be non-zero.
     InvalidChunkSize(u16),
-    /// `max_move_tiles_per_tick` exceeded chunk-halo isolation limit.
+    /// `max_move_tiles_per_tick` exceeded chunk-halo isolation limit
     MoveExceedsHaloLimit { max_move: u16, limit: u16 },
-    /// Grid width and height must both be non-zero.
     InvalidGridDimensions { width: u32, height: u32 },
 }
 
@@ -38,7 +35,7 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
-/// Spatial invariants (`chunk_size >= 2`, `max_move_tiles_per_tick <= 16.min(chunk_size / 2)`).
+/// invariants: `chunk_size >= 2`, `max_move_tiles_per_tick <= 16.min(chunk_size / 2)`
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ScaleConfig {
     pub tile_meters: f32,
@@ -57,7 +54,6 @@ impl Default for ScaleConfig {
 }
 
 impl ScaleConfig {
-    /// Validates spatial invariants.
     pub fn validate(&self) -> Result<(), ConfigError> {
         if !self.tile_meters.is_finite() || self.tile_meters <= 0.0 {
             return Err(ConfigError::InvalidTileMeters(self.tile_meters));
@@ -76,7 +72,7 @@ impl ScaleConfig {
     }
 }
 
-/// Counterfactual ablation toggles (`--ablate-*`).
+/// counterfactual ablation toggles (`--ablate-*`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AblationConfig {
     pub ablate_empowerment: bool,
@@ -91,14 +87,12 @@ pub struct AblationConfig {
     pub ablate_beacon: bool,
 }
 
-/// Execution profile kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProfileKind {
     ResearchSweep,
     PersistentWorld,
 }
 
-/// Top-level simulation profile configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProfileConfig {
     pub profile: ProfileKind,
@@ -111,7 +105,6 @@ pub struct ProfileConfig {
 }
 
 impl ProfileConfig {
-    /// Creates a default `ResearchSweep` configuration for a square `size x size` grid.
     pub fn research_default(world_seed: u64, size: u32) -> Self {
         Self {
             profile: ProfileKind::ResearchSweep,
@@ -124,7 +117,6 @@ impl ProfileConfig {
         }
     }
 
-    /// Validates grid dimensions and nested [`ScaleConfig`].
     pub fn validate(&self) -> Result<(), ConfigError> {
         if self.grid_width == 0 || self.grid_height == 0 {
             return Err(ConfigError::InvalidGridDimensions {

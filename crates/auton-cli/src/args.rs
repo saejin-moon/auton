@@ -1,4 +1,4 @@
-//! Typed CLI argument definitions, validated newtypes, and thread-pool policy.
+//! cli arg definitions, validated newtypes, and thread-pool policy
 
 use crate::error::CliError;
 use auton_core::{AblationConfig, ProfileKind};
@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-/// Validated square grid dimension (`32..=32_768`, multiple of `32`).
+/// square grid side length (`32..=32_768`, multiple of `32`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GridSize(u32);
 
@@ -17,7 +17,7 @@ impl GridSize {
     pub const MAX: u32 = 32_768;
     pub const STEP: u32 = 32;
 
-    /// Validates that `size` is in `32..=32_768` and divisible by `32`.
+    /// enforces `32..=32_768` and divisibility by `32`
     pub fn try_new(size: u32) -> Result<Self, CliError> {
         if !(Self::MIN..=Self::MAX).contains(&size) || !size.is_multiple_of(Self::STEP) {
             return Err(CliError::Usage(format!(
@@ -39,7 +39,6 @@ impl GridSize {
     }
 }
 
-/// Validated simulation profile selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ProfileArg {
     Research,
@@ -55,7 +54,6 @@ impl ProfileArg {
     }
 }
 
-/// Validated execution backend selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum BackendArg {
     Auto,
@@ -81,7 +79,7 @@ impl BackendArg {
     }
 }
 
-/// Canonical counterfactual ablation scenarios accepted by `batch --ablations`.
+/// counterfactual ablation scenarios accepted by `batch --ablations`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ValueEnum)]
 pub enum AblationScenario {
     Baseline,
@@ -98,7 +96,6 @@ pub enum AblationScenario {
 }
 
 impl AblationScenario {
-    /// All canonical scenarios in stable output order.
     pub const ALL: &'static [Self] = &[
         Self::Baseline,
         Self::Empowerment,
@@ -147,21 +144,20 @@ impl AblationScenario {
     }
 }
 
-/// Thread-pool initialization policy derived from `--threads` and `RAYON_NUM_THREADS`.
+/// rayon thread-pool policy derived from `--threads` and `RAYON_NUM_THREADS`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadPolicy {
-    /// `--threads 0` with `RAYON_NUM_THREADS` unset: auto-cap up to `max_threads` (12).
+    /// `--threads 0` with `RAYON_NUM_THREADS` unset: auto-cap at `max_threads` (12)
     Auto { max_threads: usize },
-    /// `--threads 0` with `RAYON_NUM_THREADS` set: defer to Rayon environment configuration.
+    /// `--threads 0` with `RAYON_NUM_THREADS` set: let rayon read the env var
     EnvOverride,
-    /// `--threads N` (`N > 0`): force exact worker count.
+    /// `--threads N` (`N > 0`): exact worker count
     Fixed(NonZeroUsize),
 }
 
 impl ThreadPolicy {
     pub const DEFAULT_AUTO_CAP: usize = 12;
 
-    /// Resolves the policy from the `--threads` flag and environment.
     pub fn resolve(threads_flag: usize) -> Self {
         match NonZeroUsize::new(threads_flag) {
             Some(n) => Self::Fixed(n),
@@ -193,14 +189,14 @@ impl ThreadPolicy {
     }
 }
 
-/// Parsed and validated seed list for `batch --seeds`.
+/// validated seed list for `batch --seeds`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeedList(pub Vec<u64>);
 
 impl SeedList {
     pub const MAX_RANGE_LEN: u64 = 1024;
 
-    /// Parses `A..B`, `A..=B`, or comma-separated `u64` seeds.
+    /// parses `A..B`, `A..=B`, or comma-separated `u64` seeds
     pub fn parse(spec: &str) -> Result<Self, CliError> {
         let trimmed = spec.trim();
         if trimmed.is_empty() {
@@ -286,12 +282,12 @@ impl SeedList {
     }
 }
 
-/// Parsed and validated scenario list for `batch --ablations`.
+/// validated scenario list for `batch --ablations`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AblationSelection(pub Vec<AblationScenario>);
 
 impl AblationSelection {
-    /// Parses comma-separated scenario names or `all`.
+    /// parses comma-separated scenario names or `all`
     pub fn parse(spec: &str) -> Result<Self, CliError> {
         let trimmed = spec.trim();
         if trimmed.is_empty() {
@@ -334,18 +330,17 @@ impl AblationSelection {
     }
 }
 
-/// Top-level `auton` CLI parser.
 #[derive(Debug, Parser)]
 #[command(name = "auton", version, about = "auton headless emergent world simulator")]
 pub struct Cli {
     #[command(flatten)]
     pub ablations: AblationFlags,
 
-    /// Disable SQLite chronicle spill for maximum sweep throughput.
+    /// disable sqlite chronicle spill for faster sweeps
     #[arg(long, global = true)]
     pub no_chronicle_db: bool,
 
-    /// Rayon worker threads (`0` = auto-cap up to 12 unless `RAYON_NUM_THREADS` is set).
+    /// rayon worker threads (`0` = auto-cap at 12 unless `RAYON_NUM_THREADS` is set)
     #[arg(long, global = true, default_value_t = 0)]
     pub threads: usize,
 
@@ -353,7 +348,7 @@ pub struct Cli {
     pub command: Command,
 }
 
-/// Global counterfactual ablation toggle flags.
+/// global counterfactual ablation flags
 #[derive(Debug, Args, Clone, Copy, Default)]
 pub struct AblationFlags {
     #[arg(long, global = true)]
@@ -379,7 +374,6 @@ pub struct AblationFlags {
 }
 
 impl AblationFlags {
-    /// Converts CLI ablation flags into `auton_core::AblationConfig`.
     pub fn to_ablation_config(self) -> AblationConfig {
         AblationConfig {
             ablate_empowerment: self.ablate_empowerment,
@@ -395,7 +389,7 @@ impl AblationFlags {
         }
     }
 
-    /// Applies a [`AblationScenario`] override on top of these base flags.
+    /// applies a [`AblationScenario`] override on top of these base flags
     pub fn with_scenario(self, scenario: AblationScenario) -> AblationConfig {
         let mut cfg = self.to_ablation_config();
         match scenario {
@@ -415,26 +409,25 @@ impl AblationFlags {
     }
 }
 
-/// Subcommands exposed by the `auton` binary.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Print canonical clock, spatial invariants, and compiled struct sizes.
+    /// print clock, spatial invariants, and struct sizes
     Info,
-    /// Run a headless geomorphology pass and print a geological summary.
+    /// run geomorphology pass and print geological summary
     Worldgen(WorldgenArgs),
-    /// Headless multi-year observation sweep (`--profile research|persistent`).
+    /// headless multi-year sweep (`--profile research|persistent`)
     Sweep(SweepArgs),
-    /// Serve the read-only local web viewer for a SQLite archive or `.zst` directory.
+    /// serve read-only local web viewer for a sqlite archive or `.zst` dir
     View(ViewArgs),
-    /// Run per-mechanic soundness and structural invariant suite.
+    /// run per-mechanic soundness and structural invariant suite
     Soundness(SoundnessArgs),
-    /// Print a plain-English chaptered world story from a SQLite archive or `.zst` directory.
+    /// print chaptered world story from a sqlite archive or `.zst` dir
     Synopsis(SynopsisArgs),
-    /// Run a per-phase wall-clock performance profile (read-only instrumentation).
+    /// run per-phase wall-clock performance profile
     Profile(ProfileArgs),
-    /// Export a SQLite archive or `.zst` folder to Zstd-compressed Apache Parquet tables.
+    /// export sqlite archive or `.zst` dir to zstd-compressed parquet tables
     Export(ExportArgs),
-    /// Run a multi-seed counterfactual ablation matrix saving `.sqlite` archives + `batch_summary.parquet`.
+    /// run multi-seed ablation matrix saving `.sqlite` archives + `batch_summary.parquet`
     Batch(BatchArgs),
 }
 
@@ -458,38 +451,38 @@ pub struct SweepArgs {
     pub profile: ProfileArg,
     #[arg(long, default_value_t = 42)]
     pub seed: u64,
-    /// Print yearly telemetry summary lines.
+    /// print yearly telemetry summary lines
     #[arg(long)]
     pub yearly: bool,
-    /// Optional directory to write atomic Zstd yearly snapshots (`year_0000.zst`, ...).
+    /// dir for atomic zstd yearly snapshots (`year_0000.zst`, ...)
     #[arg(long, conflicts_with = "archive")]
     pub snapshot_dir: Option<PathBuf>,
-    /// Optional path to write a single self-contained SQLite world archive (`world.sqlite`).
+    /// path for single sqlite world archive (`world.sqlite`)
     #[arg(long, conflicts_with = "snapshot_dir")]
     pub archive: Option<PathBuf>,
-    /// Resume an existing SQLite archive from its latest saved checkpoint/keyframe.
+    /// resume an existing sqlite archive from its latest checkpoint/keyframe
     #[arg(long, requires = "archive")]
     pub resume: bool,
-    /// Save resume checkpoint every N ticks (`0` = yearly keyframes only).
+    /// save resume checkpoint every N ticks (`0` = yearly keyframes only)
     #[arg(long, default_value_t = 0, requires = "archive")]
     pub checkpoint_every: u64,
-    /// Execution backend (`auto`, `cpu`, or `gpu`).
+    /// execution backend (`auto`, `cpu`, or `gpu`)
     #[arg(long, value_enum, default_value_t = BackendArg::Auto)]
     pub backend: BackendArg,
 }
 
 #[derive(Debug, Args)]
 pub struct ViewArgs {
-    /// Path to a single-file SQLite world archive (`world.sqlite`) or legacy `.zst` snapshot folder.
+    /// sqlite archive (`world.sqlite`) or legacy `.zst` snapshot dir
     #[arg(long)]
     pub archive: PathBuf,
-    /// Optional comparison archive or `.zst` folder for side-by-side counterfactual diffing.
+    /// optional comparison archive or `.zst` dir for side-by-side diffing
     #[arg(long)]
     pub compare: Option<PathBuf>,
-    /// TCP port to bind on the local interface.
+    /// tcp port to bind
     #[arg(long, default_value_t = 8080)]
     pub port: u16,
-    /// Local bind address.
+    /// local bind address
     #[arg(long, default_value = "127.0.0.1")]
     pub bind: String,
 }
@@ -527,13 +520,13 @@ pub struct ProfileArgs {
 
 #[derive(Debug, Args)]
 pub struct ExportArgs {
-    /// Path to SQLite archive (`world.sqlite`) or legacy `.zst` directory.
+    /// sqlite archive (`world.sqlite`) or legacy `.zst` dir
     #[arg(long)]
     pub archive: PathBuf,
-    /// Output directory where `.parquet` tables will be written.
+    /// output dir for `.parquet` tables
     #[arg(long)]
     pub out: PathBuf,
-    /// Include full streaming `provenance_edges.parquet` causal event ledger.
+    /// include streaming `provenance_edges.parquet` causal event ledger
     #[arg(long)]
     pub include_provenance: bool,
 }
@@ -542,10 +535,10 @@ pub struct ExportArgs {
 pub struct BatchArgs {
     #[arg(long)]
     pub out_dir: PathBuf,
-    /// Seed range (`42..46` or `42..=45`) or comma-separated list (`42,43,44`).
+    /// seed range (`42..46` or `42..=45`) or comma-separated list (`42,43,44`)
     #[arg(long, default_value = "42..45")]
     pub seeds: String,
-    /// Comma-separated counterfactual scenarios or `all`.
+    /// comma-separated counterfactual scenarios or `all`
     #[arg(long, default_value = "baseline,imitation")]
     pub ablations: String,
     #[arg(long, default_value_t = 5)]
@@ -556,10 +549,10 @@ pub struct BatchArgs {
     pub size: u32,
     #[arg(long, value_enum, default_value_t = ProfileArg::Research)]
     pub profile: ProfileArg,
-    /// Also export each archive into per-run Apache Parquet folders.
+    /// also export each archive to per-run parquet dirs
     #[arg(long)]
     pub parquet: bool,
-    /// Include `provenance_edges.parquet` when `--parquet` is enabled.
+    /// include `provenance_edges.parquet` when `--parquet` is set
     #[arg(long, requires = "parquet")]
     pub include_provenance: bool,
 }

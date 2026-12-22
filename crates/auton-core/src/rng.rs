@@ -1,14 +1,12 @@
-//! Safe pure-Rust counter-based ChaCha8 PRNG and stateless hash helpers.
+//! counter-based chacha8 prng and stateless hash helpers
 
 use core::fmt;
 use serde::{Deserialize, Serialize};
 
-/// Errors returned by [`DetRng`] validation or bounded sampling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RngError {
-    /// Deserialized `word_idx` exceeds ChaCha8 block width (`0..=16`).
+    /// `word_idx` outside `0..=16`
     InvalidWordIndex { index: u8 },
-    /// `gen_range_u32` was called with `upper == 0`.
     ZeroUpperBound,
 }
 
@@ -25,7 +23,7 @@ impl fmt::Display for RngError {
 
 impl std::error::Error for RngError {}
 
-/// Counter-based ChaCha8 PRNG stream scoped to `(world_seed, tick, domain_id)`.
+/// chacha8 stream scoped to `(world_seed, tick, domain_id)`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DetRng {
     key: [u32; 8],
@@ -79,12 +77,12 @@ fn chacha8_block(key: &[u32; 8], counter: u64) -> [u32; 16] {
     ];
     let mut state = initial;
     for _ in 0..4 {
-        // Column rounds
+        // column rounds
         quarter_round(&mut state, 0, 4, 8, 12);
         quarter_round(&mut state, 1, 5, 9, 13);
         quarter_round(&mut state, 2, 6, 10, 14);
         quarter_round(&mut state, 3, 7, 11, 15);
-        // Diagonal rounds
+        // diagonal rounds
         quarter_round(&mut state, 0, 5, 10, 15);
         quarter_round(&mut state, 1, 6, 11, 12);
         quarter_round(&mut state, 2, 7, 8, 13);
@@ -111,7 +109,6 @@ fn derive_key(world_seed: u64, tick: u64, domain_id: u64) -> [u32; 8] {
 }
 
 impl DetRng {
-    /// Creates a new deterministic stream for `(world_seed, tick, domain_id)`.
     pub fn new(world_seed: u64, tick: u64, domain_id: u64) -> Self {
         Self {
             key: derive_key(world_seed, tick, domain_id),
@@ -121,7 +118,7 @@ impl DetRng {
         }
     }
 
-    /// Derives a child stream while advancing `self` (order-dependent).
+    /// order-dependent fork: advances `self`
     pub fn fork(&mut self, sub_domain: u64) -> Self {
         let child = self.derive_child(sub_domain);
         self.counter = self.counter.wrapping_add(1);
@@ -129,7 +126,7 @@ impl DetRng {
         child
     }
 
-    /// Derives a child stream without mutating `self` (order-independent).
+    /// order-independent fork: leaves `self` alone
     pub fn derive_child(&self, sub_domain: u64) -> Self {
         let k0 = (self.key[0] as u64) | ((self.key[1] as u64) << 32);
         let k1 = (self.key[2] as u64) | ((self.key[3] as u64) << 32);
@@ -140,12 +137,10 @@ impl DetRng {
         Self::new(seed, pos, sub_domain)
     }
 
-    /// Returns the current 64-bit ChaCha8 block counter.
     pub fn counter(&self) -> u64 {
         self.counter
     }
 
-    /// Validates internal invariants (e.g., after deserialization).
     pub fn validate(&self) -> Result<(), RngError> {
         if self.word_idx > 16 {
             return Err(RngError::InvalidWordIndex {
@@ -155,7 +150,6 @@ impl DetRng {
         Ok(())
     }
 
-    /// Draws the next uniform `u32`.
     pub fn next_u32(&mut self) -> u32 {
         if self.word_idx >= 16 {
             self.block_words = chacha8_block(&self.key, self.counter);
@@ -167,19 +161,18 @@ impl DetRng {
         w
     }
 
-    /// Draws the next uniform `u64` (little-endian pair of `next_u32`).
     pub fn next_u64(&mut self) -> u64 {
         let lo = self.next_u32() as u64;
         let hi = self.next_u32() as u64;
         lo | (hi << 32)
     }
 
-    /// Draws the next uniform `f32` in `[0.0, 1.0)` using 24 bits of precision.
+    /// uniform `[0, 1)` with 24 bits of precision
     pub fn next_f32(&mut self) -> f32 {
         ((self.next_u32() >> 8) as f32) * (1.0 / 16_777_216.0)
     }
 
-    /// Draws a uniform integer in `0..upper`, rejecting `upper == 0`.
+    /// uniform in `0..upper`, errors on `upper == 0`
     pub fn gen_range_u32(&mut self, upper: u32) -> Result<u32, RngError> {
         if upper == 0 {
             return Err(RngError::ZeroUpperBound);
@@ -196,7 +189,7 @@ impl DetRng {
         }
     }
 
-    /// Returns `true` with probability `p` (`NaN` / `<= 0.0` -> `false`, `>= 1.0` -> `true`).
+    /// `NaN`/`<= 0` -> false, `>= 1` -> true
     pub fn gen_bool(&mut self, p: f32) -> bool {
         if p.is_nan() || p <= 0.0 {
             return false;
@@ -208,20 +201,18 @@ impl DetRng {
     }
 }
 
-/// Stateless 64-bit hash mixing `(seed, tick, tag)` via `splitmix64`.
 pub fn quick_hash(seed: u64, tick: u64, tag: u64) -> u64 {
     let a = splitmix64(seed);
     let b = splitmix64(tick ^ a.rotate_left(17));
     splitmix64(tag ^ b.rotate_left(31))
 }
 
-/// Stateless uniform `f32` in `[0.0, 1.0)` derived from `(seed, tick, tag)`.
 pub fn fast_unit_f32(seed: u64, tick: u64, tag: u64) -> f32 {
     let h = quick_hash(seed, tick, tag);
     ((h >> 40) as u32 as f32) * (1.0 / 16_777_216.0)
 }
 
-/// Extracts a unit float `[0.0, 1.0)` and a `0..8` parameter from a single `splitmix64` hash.
+/// `(u in [0, 1), p in 0..8)` from one hash
 pub fn quick_unit_and_param(seed: u64, tick: u64, tag: u64) -> (f32, u8) {
     let h = quick_hash(seed, tick, tag);
     let u = ((h >> 40) as u32 as f32) * (1.0 / 16_777_216.0);

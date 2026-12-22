@@ -1,6 +1,4 @@
-//! Stage 1A Blind Evidence-Based Tests (EBT) for `auton-mind`.
-//!
-//! Written solely against `specs/auton-mind/SPEC.md` and `crates/auton-mind/src/lib.rs`.
+//! blind example-based tests for auton-mind
 
 use auton_core::rng::DetRng;
 use auton_mind::arena::{
@@ -46,7 +44,7 @@ fn rng(seed: u64) -> DetRng {
     DetRng::new(seed, 1, 0xA0_01)
 }
 
-// Minimal serde Deserializer producing `{ buckets: [] }` with zero extra crates.
+// minimal serde deserializer emitting `{ buckets: [] }` with no extra deps
 struct EmptyBucketsDeserializer;
 
 impl<'de> serde::Deserializer<'de> for EmptyBucketsDeserializer {
@@ -121,10 +119,6 @@ impl<'de> serde::Deserializer<'de> for EmptyBucketsDeserializer {
     }
 }
 
-// -----------------------------------------------------------------------------
-// Byte-layout assertions
-// -----------------------------------------------------------------------------
-
 #[test]
 fn byte_layouts_match_spec() {
     assert_eq!(core::mem::size_of::<ObservableSurface>(), 8);
@@ -149,10 +143,6 @@ fn byte_layouts_match_spec() {
     assert_eq!(core::mem::align_of::<TomModel>(), 4);
     assert_eq!(core::mem::align_of::<Genome64>(), 1);
 }
-
-// -----------------------------------------------------------------------------
-// slab
-// -----------------------------------------------------------------------------
 
 #[test]
 fn slab_handle_try_new_validation() {
@@ -196,7 +186,7 @@ fn tier_pool_alloc_slice_promote_free_roundtrip() {
     assert_eq!(s1.len(), 8);
     assert_eq!(&s1[..4], &[10, 11, 12, 13]);
 
-    // Old handle is freed on promote and must be rejected.
+    // old handle is freed on promote and must be rejected
     assert!(matches!(
         pool.slice(h0),
         Err(SlabError::StaleHandle { .. } | SlabError::InvalidHandle { .. })
@@ -254,7 +244,6 @@ fn mind_slab_demote_dormant_rehashes_forward_model() {
     let mut ep_h = slab.episodes.alloc(2).expect("alloc episodes tier 2");
     let mut fm_h = slab.forward.alloc(1).expect("alloc forward tier 1");
 
-    // Populate a few transitions across distinct contexts in tier 1 (64 slots).
     let mut hw = 0u16;
     let ctx_samples = [(0x1234_u32, 1u8, 0x5678_u32), (0x9ABC_u32, 2u8, 0xDEF0_u32), (0x0F0F_u32, 3u8, 0xF0F0_u32)];
     {
@@ -270,8 +259,7 @@ fn mind_slab_demote_dormant_rehashes_forward_model() {
     assert_eq!(ep_h.tier(), Some(0));
     assert_eq!(fm_h.tier(), Some(0));
 
-    // After demotion to tier 0 (16 slots = 4x4), every retained transition must sit in its
-    // canonical rehashed set so `query_context_model` and `predict_action_stats` succeed cleanly.
+    // after demotion to tier 0 (4x4), retained entries must sit in canonical rehashed sets
     let fm0 = slab.forward.slice(fm_h).expect("fm tier 0 slice");
     assert_eq!(fm0.len(), 16);
     let mut found_any = 0usize;
@@ -303,13 +291,8 @@ fn mind_slab_free_agent_and_validate() {
     slab.free_agent(handles).expect("free_agent");
     slab.validate().expect("validate after free_agent");
 
-    // Second free must fail cleanly.
     assert!(slab.free_agent(handles).is_err());
 }
-
-// -----------------------------------------------------------------------------
-// arena
-// -----------------------------------------------------------------------------
 
 #[test]
 fn observable_surface_packing_and_mating_cue_validation() {
@@ -417,10 +400,6 @@ fn agent_mind_creation_pheno_and_validation() {
         assert!(m2.validate().is_err());
     }
 }
-
-// -----------------------------------------------------------------------------
-// belief
-// -----------------------------------------------------------------------------
 
 #[test]
 fn episode_pack_unpack_and_invalid_motor_prim() {
@@ -543,10 +522,6 @@ fn record_episode_trauma_survives_tournament_eviction() {
     assert_eq!(recall_salient_cached(pos, neg, false), Some(ChunkTile { x: 7, y: 8 }));
 }
 
-// -----------------------------------------------------------------------------
-// empowerment
-// -----------------------------------------------------------------------------
-
 #[test]
 fn quantize_context_and_external_deterministic_and_bounded() {
     let ext_a = quantize_external_scene(10.0, 2.0, 1, 35.0, true, false, true, 0x05);
@@ -605,7 +580,7 @@ fn forward_update_query_empowerment_and_ablation() {
     let mut hw = 0u16;
     let ctx = 0x4242_u32;
 
-    // Pick three distinct post_ctx hashes guaranteed to land in distinct outcome buckets.
+    // pick three post hashes in distinct outcome buckets
     let mut buckets = BTreeSet::new();
     let mut posts = Vec::new();
     for candidate in 100u32..10_000 {
@@ -658,7 +633,7 @@ fn forward_rehash_preserves_entries_and_reports_overflow() {
         inserted.push((ctx, (i % 8) as u8));
     }
 
-    // Rehash into larger buffer (256 slots) should drop 0 entries.
+    // rehash into 256 slots should drop nothing
     let mut grown = vec![ForwardTransition::default(); 256];
     grown[..64].copy_from_slice(&buf);
     let dropped = rehash_forward_slice(&mut grown, 64).expect("rehash grow");
@@ -667,7 +642,7 @@ fn forward_rehash_preserves_entries_and_reports_overflow() {
         assert!(predict_action_stats(&grown, ctx, act).expect("predict").is_some());
     }
 
-    // Rehash into canonical 16 slots must succeed and return a valid dropped count.
+    // rehash into 16 slots succeeds and reports dropped count
     let mut full = vec![ForwardTransition::default(); FORWARD_MODEL_CAPACITY];
     let mut full_hw = 0u16;
     for i in 0..32u32 {
@@ -676,10 +651,6 @@ fn forward_rehash_preserves_entries_and_reports_overflow() {
     }
     let _dropped_shrink = rehash_forward_slice(&mut full[..16], 16).expect("rehash shrink");
 }
-
-// -----------------------------------------------------------------------------
-// grammar
-// -----------------------------------------------------------------------------
 
 #[test]
 fn grammar_intern_reserves_slot_zero_and_dedups() {
@@ -716,7 +687,7 @@ fn grammar_expect_other_incorporates_pattern() {
 #[test]
 fn grammar_eval_and_extract_terminate_on_cycles() {
     let mut pool = vec![ExprNode::Empty; 16];
-    pool[1] = ExprNode::Neg { inner: 1 }; // direct self-cycle
+    pool[1] = ExprNode::Neg { inner: 1 }; // self-cycle
     pool[2] = ExprNode::Seq { lhs: 3, rhs: 2 };
     pool[3] = ExprNode::MotorAtom { prim: 4, param: 7 };
     let sensors = [0u8; 8];
@@ -734,16 +705,11 @@ fn lexicon_bind_decode_and_ablation() {
     let sym = 0x0F0F_0F0F_0F0F_0F0F_u64;
     bind_lexicon_slice(&mut lex, &mut len, sym, 3, 0.9, 1).expect("bind");
     assert_eq!(decode_symbol(&lex, len, sym, false, false), Some(3));
-    // Flip 5 bits (> Hamming distance 4) => None.
+    // flip 5 bits (> hamming distance 4) -> none
     assert_eq!(decode_symbol(&lex, len, sym ^ 0x1F, false, false), None);
-    // Ablations => None.
     assert_eq!(decode_symbol(&lex, len, sym, true, false), None);
     assert_eq!(decode_symbol(&lex, len, sym, false, true), None);
 }
-
-// -----------------------------------------------------------------------------
-// options
-// -----------------------------------------------------------------------------
 
 #[test]
 fn motor_prim_try_from_u8_rejects_out_of_range() {
@@ -791,7 +757,7 @@ fn imitate_observed_strips_cond_collapses_echo_and_respects_ablation() {
     let slot = res.slot.expect("inserted slot");
     let learned = ops[slot];
     assert!(learned.occupied());
-    // Consecutive non-Move Grasp collapsed, consecutive Moves retained => 4 steps.
+    // non-move grasp collapses; consecutive moves stay -> 4 steps
     assert_eq!(learned.step_len(), 4);
     for i in 0..learned.step_len() {
         assert_eq!(learned.steps[i].cond_expr, 0);
@@ -801,10 +767,6 @@ fn imitate_observed_strips_cond_collapses_echo_and_respects_ablation() {
     assert_eq!(learned.steps[2].prim().expect("prim"), MotorPrim::Move);
     assert_eq!(learned.steps[3].prim().expect("prim"), MotorPrim::Ingest);
 }
-
-// -----------------------------------------------------------------------------
-// social
-// -----------------------------------------------------------------------------
 
 #[test]
 fn genome_random_recombine_fresh_rng_and_phenotype_bounds() {
@@ -919,10 +881,6 @@ fn signal_packet_dialect_intelligibility_drift_and_meta_contrast() {
     }
     assert!(mcr[0] > 4.0, "expected strong band-0 meta-contrast, got {}", mcr[0]);
 }
-
-// -----------------------------------------------------------------------------
-// wheel
-// -----------------------------------------------------------------------------
 
 #[test]
 fn timing_wheel_zero_horizon_rejected_and_schedule_drain_sorted() {

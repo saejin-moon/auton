@@ -1,7 +1,4 @@
-//! Stage 1B Blind Property-Based Test (PBT) Gate for `auton-core`.
-//!
-//! Encodes the invariants from `SPEC.md` against the public contract in `src/lib.rs`.
-//! Uses `proptest` 1.x. Note: tests are expected to panic with `todo!()` against Stage 0B stubs.
+//! property-based tests for `auton-core`
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Write};
@@ -42,9 +39,9 @@ fn assert_finite_non_neg_zero(val: f32, context: &str) {
 
 fn any_f32_bits() -> impl Strategy<Value = f32> {
     prop_oneof![
-        // Arbitrary IEEE-754 bit patterns (covers NaN payloads, subnormals, ±Inf, ±0.0).
+        // arbitrary ieee-754 bits (nan payloads, subnormals, ±inf, ±0.0)
         any::<u32>().prop_map(f32::from_bits),
-        // Targeted edge values.
+        // targeted edge values
         Just(0.0_f32),
         Just(-0.0_f32),
         Just(1.0_f32),
@@ -62,10 +59,7 @@ fn any_f32_bits() -> impl Strategy<Value = f32> {
     ]
 }
 
-// ============================================================================
-// Whitelisted pure differential oracles (READ-ONLY copy from
-// legacy_ref/auton-core/src/math.rs: `expf`, `exp2f_det`, `lnf` ONLY)
-// ============================================================================
+// differential oracles copied from legacy_ref/auton-core/src/math.rs
 
 #[inline(always)]
 fn oracle_sanitize_f32(x: f32, fallback: f32) -> f32 {
@@ -142,10 +136,6 @@ fn oracle_lnf(x: f32) -> f32 {
     oracle_sanitize_f32((exp as f32) * core::f32::consts::LN_2 + ln_m, 0.0)
 }
 
-// ============================================================================
-// 1. `time` module properties
-// ============================================================================
-
 #[test]
 fn time_constants_and_max_overflow() {
     assert_eq!(MINUTES_PER_TICK, 10);
@@ -203,7 +193,7 @@ proptest! {
         prop_assert_eq!(t.is_day_boundary(), raw % TICKS_PER_DAY == 0);
         prop_assert_eq!(t.is_year_boundary(), raw % TICKS_PER_YEAR == 0);
 
-        // Hierarchy: year boundary => day boundary => hour boundary.
+        // year => day => hour boundary
         if t.is_year_boundary() {
             prop_assert!(t.is_day_boundary());
         }
@@ -212,10 +202,6 @@ proptest! {
         }
     }
 }
-
-// ============================================================================
-// 2. `ids` module properties (GenId + stateful SlotPool model)
-// ============================================================================
 
 #[derive(Debug, Clone)]
 enum PoolCmd {
@@ -270,7 +256,7 @@ proptest! {
     #[test]
     fn ids_slot_pool_matches_btreemap_model(cmds in pool_cmd_strategy()) {
         let mut pool: SlotPool<AgentMarker, u64> = SlotPool::new();
-        // Reference model maps slot index -> (generation, value).
+        // model: slot index -> (generation, value)
         let mut model: BTreeMap<u32, (NonZeroU32, u64)> = BTreeMap::new();
         let mut live_ids: Vec<GenId<AgentMarker>> = Vec::new();
         let mut stale_ids: Vec<GenId<AgentMarker>> = Vec::new();
@@ -361,10 +347,6 @@ proptest! {
     }
 }
 
-// ============================================================================
-// 3. `math` module properties
-// ============================================================================
-
 #[test]
 fn math_known_identities_and_subnormals() {
     assert_eq!(math::expf(0.0), 1.0);
@@ -372,7 +354,7 @@ fn math_known_identities_and_subnormals() {
     assert_eq!(math::lnf(1.0), 0.0);
     assert_eq!(math::sqrtf(9.0), 3.0);
 
-    // Exhaustive check across representative positive subnormal magnitudes.
+    // representative positive subnormal magnitudes
     for shift in 0..23u32 {
         let x = f32::from_bits(1u32 << shift);
         assert_finite_non_neg_zero(math::lnf(x), "lnf(subnormal)");
@@ -468,7 +450,6 @@ proptest! {
 
     #[test]
     fn math_checked_variants_match_total_and_domain(a in any_f32_bits(), b in any_f32_bits()) {
-        // checked_lnf
         if !a.is_finite() || a <= 0.0 {
             prop_assert_eq!(math::checked_lnf(a), None);
         } else {
@@ -477,7 +458,6 @@ proptest! {
             prop_assert_eq!(v.to_bits(), math::lnf(a).to_bits());
         }
 
-        // checked_ln_1pf
         if !a.is_finite() || a <= -1.0 {
             prop_assert_eq!(math::checked_ln_1pf(a), None);
         } else {
@@ -486,7 +466,6 @@ proptest! {
             prop_assert_eq!(v.to_bits(), math::ln_1pf(a).to_bits());
         }
 
-        // checked_sqrtf
         if !a.is_finite() || a < 0.0 {
             prop_assert_eq!(math::checked_sqrtf(a), None);
         } else {
@@ -495,7 +474,6 @@ proptest! {
             prop_assert_eq!(v.to_bits(), math::sqrtf(a).to_bits());
         }
 
-        // checked_powf
         let raw_pow_finite = a.is_finite() && b.is_finite() && libm::powf(a, b).is_finite();
         if !raw_pow_finite {
             prop_assert_eq!(math::checked_powf(a, b), None);
@@ -506,10 +484,6 @@ proptest! {
         }
     }
 }
-
-// ============================================================================
-// 4. `rng` module properties (strict RNG isolation: fresh DetRng per branch)
-// ============================================================================
 
 #[test]
 fn rng_gen_range_zero_and_gen_bool_edges() {
@@ -575,14 +549,14 @@ proptest! {
         sub_a in any::<u64>(),
         sub_b in any::<u64>(),
     ) {
-        // Branch 1: derive A then B.
+        // derive a then b
         let mut parent1 = DetRng::new(seed, tick, domain);
         let snap1 = parent1.clone();
         let mut c1_a = parent1.derive_child(sub_a);
         let mut c1_b = parent1.derive_child(sub_b);
         prop_assert_eq!(&parent1, &snap1, "derive_child must not mutate parent");
 
-        // Branch 2: derive B then A from a fresh identical parent.
+        // derive b then a from an identical parent
         let mut parent2 = DetRng::new(seed, tick, domain);
         let mut c2_b = parent2.derive_child(sub_b);
         let mut c2_a = parent2.derive_child(sub_a);
@@ -646,10 +620,6 @@ proptest! {
     }
 }
 
-// ============================================================================
-// 5. `config` module properties
-// ============================================================================
-
 #[test]
 fn config_default_scale_validates() {
     assert_eq!(ScaleConfig::default().validate(), Ok(()));
@@ -705,10 +675,6 @@ proptest! {
         prop_assert_eq!(profile.validate().is_ok(), expected_ok);
     }
 }
-
-// ============================================================================
-// 6. `snapshot` module properties
-// ============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct TestPayload {

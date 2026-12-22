@@ -1,4 +1,4 @@
-//! Telemetry formatting, safe hash truncation, and archive size helpers.
+//! telemetry formatting, safe hash truncation, and archive size helpers
 
 use crate::args::GridSize;
 use crate::error::CliError;
@@ -6,8 +6,7 @@ use auton_sim::{WorldMetrics, YearlySummary};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Formats a short safe prefix of a hex state hash without panicking on short strings
-/// or non-ASCII UTF-8 boundaries.
+/// safe utf-8 prefix of a hex hash string
 pub fn format_hash_prefix(hex: &str, chars: usize) -> &str {
     if chars == 0 {
         return "";

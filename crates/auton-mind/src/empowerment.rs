@@ -30,7 +30,7 @@ fn pack_err(v: f32) -> u8 {
     (clamp_finite(v, 0.0, 255.0 / 64.0) * 64.0).round() as u8
 }
 
-/// 20-byte quantized transition (`ctx_hash` / `next_ctx_hash` fit losslessly in `u32`).
+/// 20-byte quantized transition (`ctx_hash` / `next_ctx_hash` fit in u32)
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ForwardTransition {
@@ -218,7 +218,7 @@ pub fn predict_action_stats(
     Ok(None)
 }
 
-/// Rehash occupied transitions into canonical destination geometry; returns count dropped on overflow.
+/// rehash occupied transitions into canonical geometry; returns dropped count on overflow
 pub fn rehash_forward_slice(
     buf: &mut [ForwardTransition],
     old_len: usize,
@@ -264,7 +264,6 @@ pub fn update_forward_slice(
     let delta = clamp_finite(sanitize_f32(actual_homeo_delta, 0.0), -15.99, 15.99);
     let base = set_index(ctx_hash, sets) * ways;
 
-    // Existing entry match.
     for slot in &mut model[base..base + ways] {
         if slot.occupied() && slot.ctx_hash == ctx_hash && slot.action_id == action_id {
             let prev_err = slot.pred_error_ema();
@@ -295,7 +294,7 @@ pub fn update_forward_slice(
         }
     }
 
-    // Insert into empty slot or evict least-recently-used in set.
+    // insert into empty slot or evict lru entry in set
     let mut set_full = false;
     let target_offset = if let Some(pos) =
         model[base..base + ways].iter().position(|s| !s.occupied())

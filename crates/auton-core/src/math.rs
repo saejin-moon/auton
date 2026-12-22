@@ -1,10 +1,6 @@
-//! Deterministic `f32` math primitives with `-0.0`, `NaN`, and `±Inf` canonicalization.
-//!
-//! Every function guarantees a finite, non-`-0.0` result under `-fp-contract=off`.
+//! det `f32` math; canonicalizes `-0.0`, `NaN`, and `±Inf` under `-fp-contract=off`
 
-/// Canonicalizes `NaN`, `±Inf`, and `-0.0` (to `+0.0`).
-///
-/// If `fallback` is itself non-finite or `-0.0`, returns `+0.0`.
+/// maps `NaN`/`±Inf` to `fallback` (or `0.0`) and `-0.0` to `+0.0`
 pub fn sanitize_f32(x: f32, fallback: f32) -> f32 {
     if x.is_finite() {
         x + 0.0
@@ -15,9 +11,7 @@ pub fn sanitize_f32(x: f32, fallback: f32) -> f32 {
     }
 }
 
-/// Clamps `x` to `[lo, hi]` without `NaN` propagation.
-///
-/// Bounds are sanitized; if `x` is non-finite or `lo > hi`, returns sanitized `lo`.
+/// clamps to `[lo, hi]` without nan propagation; falls back to sanitized `lo` if `lo > hi`
 pub fn clamp_finite(x: f32, lo: f32, hi: f32) -> f32 {
     let slo = sanitize_f32(lo, 0.0);
     let shi = sanitize_f32(hi, 0.0);
@@ -27,12 +21,11 @@ pub fn clamp_finite(x: f32, lo: f32, hi: f32) -> f32 {
     sanitize_f32(x.max(slo).min(shi), slo)
 }
 
-/// Returns `ln(max(k, 1))`, using a precomputed fast path for small integers.
+/// `ln(max(k, 1))`
 pub fn lnf_u16(k: u16) -> f32 {
     lnf(k.max(1) as f32)
 }
 
-/// Deterministic `sinf` with finite sanitization (fallback `0.0`).
 pub fn sinf(x: f32) -> f32 {
     if x.is_finite() {
         sanitize_f32(libm::sinf(x), 0.0)
@@ -41,7 +34,6 @@ pub fn sinf(x: f32) -> f32 {
     }
 }
 
-/// Deterministic `cosf` with finite sanitization (fallback `1.0`).
 pub fn cosf(x: f32) -> f32 {
     if x.is_finite() {
         sanitize_f32(libm::cosf(x), 1.0)
@@ -50,7 +42,7 @@ pub fn cosf(x: f32) -> f32 {
     }
 }
 
-/// Deterministic pure-Rust `expf` (clamped input range; relative error `< 2e-6`).
+/// pure-rust `expf`, clamped to `[-80, 80]`, rel err `< 2e-6`
 pub fn expf(x: f32) -> f32 {
     let xc = clamp_finite(x, -80.0, 80.0);
     if xc == 0.0 {
@@ -70,7 +62,7 @@ pub fn expf(x: f32) -> f32 {
     sanitize_f32(scale * p, 0.0)
 }
 
-/// Deterministic pure-Rust `exp2f` (clamped input range).
+/// pure-rust `exp2f`, clamped to `[-120, 120]`
 pub fn exp2f_det(x: f32) -> f32 {
     let xc = clamp_finite(x, -120.0, 120.0);
     if xc == 0.0 {
@@ -88,12 +80,11 @@ pub fn exp2f_det(x: f32) -> f32 {
     sanitize_f32(scale * p, 0.0)
 }
 
-/// Deterministic pure-Rust `lnf`; returns `0.0` for non-finite or `x <= 0.0`.
+/// returns `0.0` for non-finite or `x <= 0.0`
 pub fn lnf(x: f32) -> f32 {
     checked_lnf(x).unwrap_or(0.0)
 }
 
-/// Checked deterministic `lnf`; returns `None` for non-finite or `x <= 0.0`.
 pub fn checked_lnf(x: f32) -> Option<f32> {
     if !x.is_finite() || x <= 0.0 {
         return None;
@@ -119,12 +110,11 @@ pub fn checked_lnf(x: f32) -> Option<f32> {
     Some(sanitize_f32((exp as f32) * core::f32::consts::LN_2 + ln_m, 0.0))
 }
 
-/// Deterministic `log1pf`; returns `0.0` for non-finite or `x <= -1.0`.
+/// returns `0.0` for non-finite or `x <= -1.0`
 pub fn ln_1pf(x: f32) -> f32 {
     checked_ln_1pf(x).unwrap_or(0.0)
 }
 
-/// Checked deterministic `log1pf`; returns `None` for non-finite or `x <= -1.0`.
 pub fn checked_ln_1pf(x: f32) -> Option<f32> {
     if !x.is_finite() || x <= -1.0 {
         return None;
@@ -133,12 +123,10 @@ pub fn checked_ln_1pf(x: f32) -> Option<f32> {
     v.is_finite().then_some(v + 0.0)
 }
 
-/// Deterministic `powf`; returns `0.0` if either argument or the result is non-finite.
 pub fn powf(base: f32, exp: f32) -> f32 {
     checked_powf(base, exp).unwrap_or(0.0)
 }
 
-/// Checked deterministic `powf`; returns `None` if either argument or the result is non-finite.
 pub fn checked_powf(base: f32, exp: f32) -> Option<f32> {
     if !base.is_finite() || !exp.is_finite() {
         return None;
@@ -147,7 +135,6 @@ pub fn checked_powf(base: f32, exp: f32) -> Option<f32> {
     v.is_finite().then_some(v + 0.0)
 }
 
-/// Deterministic `cbrtf` with finite sanitization (fallback `0.0`).
 pub fn cbrtf(x: f32) -> f32 {
     if x.is_finite() {
         sanitize_f32(libm::cbrtf(x), 0.0)
@@ -156,12 +143,10 @@ pub fn cbrtf(x: f32) -> f32 {
     }
 }
 
-/// IEEE-754 `sqrtf`; returns `0.0` for non-finite or `x <= 0.0`.
 pub fn sqrtf(x: f32) -> f32 {
     checked_sqrtf(x).unwrap_or(0.0)
 }
 
-/// Checked IEEE-754 `sqrtf`; returns `None` for non-finite or `x < 0.0`.
 pub fn checked_sqrtf(x: f32) -> Option<f32> {
     if !x.is_finite() || x < 0.0 {
         return None;
@@ -170,7 +155,6 @@ pub fn checked_sqrtf(x: f32) -> Option<f32> {
     v.is_finite().then_some(v + 0.0)
 }
 
-/// Deterministic `atan2f` with finite sanitization (fallback `0.0`).
 pub fn atan2f(y: f32, x: f32) -> f32 {
     if y.is_finite() && x.is_finite() {
         sanitize_f32(libm::atan2f(y, x), 0.0)

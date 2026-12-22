@@ -241,9 +241,6 @@ fn arb_bbox(width: u16, height: u16) -> impl Strategy<Value = Option<(f32, f32, 
 }
 
 proptest! {
-    // -----------------------------------------------------------------------
-    // 1. cluster_color: deterministic & valid RGB / hex from ATLAS_PALETTE
-    // -----------------------------------------------------------------------
     #[test]
     fn prop_cluster_color_deterministic_and_valid_hex(
         id in prop_oneof![
@@ -276,9 +273,6 @@ proptest! {
         prop_assert_eq!(rgb, [r, g, b], "RGB tuple must match parsed hex string");
     }
 
-    // -----------------------------------------------------------------------
-    // 2. encode_agents_bin: exact multiple of 24 bytes & bounded records
-    // -----------------------------------------------------------------------
     #[test]
     fn prop_encode_agents_bin_layout_and_bounds(
         agents in prop::collection::vec(arb_agent(256, 256), 0..120),
@@ -342,9 +336,6 @@ proptest! {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 3. render_xyz_tile: rejects z > MAX_XYZ_ZOOM or tx/ty >= 2^z
-    // -----------------------------------------------------------------------
     #[test]
     fn prop_render_xyz_tile_rejects_bad_zoom(
         layer in arb_raster_layer(),
@@ -412,9 +403,6 @@ proptest! {
         prop_assert_eq!(tile.rgba.len(), (XYZ_TILE_PX * XYZ_TILE_PX * 4) as usize);
     }
 
-    // -----------------------------------------------------------------------
-    // 4. format_repro_command: always includes seed & ablation flags
-    // -----------------------------------------------------------------------
     #[test]
     fn prop_format_repro_command_includes_seed_and_ablations(
         meta in arb_run_meta(),
@@ -469,9 +457,6 @@ proptest! {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 5. render_glyph_svg: deterministic, clamped 16..=96, well-formed <svg>
-    // -----------------------------------------------------------------------
     #[test]
     fn prop_render_glyph_svg_deterministic_and_well_formed(
         bits in any::<u64>(),

@@ -1,28 +1,7 @@
-//! Stage 3B Blind Test-Hardener gate for `auton-cli`.
+//! hardened black-box tests for `auton-cli`
 //!
-//! Black-box tests targeting surviving mutants from Stage 3A against the
-//! public `auton` CLI binary (`env!("CARGO_BIN_EXE_auton")`).
-//!
-//! # Mutant Coverage Mapping
-//!
-//! - **M05_seedlist_comma_cap** (`SeedList::parse`): killed by
-//!   [`batch_rejects_1025_distinct_comma_separated_seeds`]. Passes exactly 1025
-//!   distinct comma-separated seeds (`0..=1024`) to `batch --seeds` and asserts
-//!   exit code `2` with the max-count diagnostic on stderr. Under the mutant
-//!   (`>=` -> `>`), the 1025th seed is accepted instead of rejected.
-//! - **M10_format_hash_prefix_len** (`format_hash_prefix`): killed by
-//!   [`sweep_prints_exact_12_char_hex_hash_prefix`]. Runs a fast
-//!   `sweep --size 32 --agents 4 --years 0` and asserts that the `hash=` token
-//!   on the `EvoMind/Culture:` summary line is strictly 12 lowercase ASCII hex
-//!   characters (not truncated to 11 or extended).
-//! - **M09_ensure_gpu_requested** (`ensure_gpu_if_requested`): **not killable
-//!   black-box on this host** (hardware-dependent / equivalent on GPU hosts).
-//!   This host provides GPU hardware (RTX 3000 Ada), so `--backend gpu`
-//!   legitimately succeeds when invoked.
-//! - **M12_batch_tmp_cleanup** (`write_batch_summary_parquet`): **not reachable
-//!   via black-box CLI**. This is an internal temp-file cleanup path inside the
-//!   binary crate and is not directly exposed through CLI flags without
-//!   injecting a mid-write I/O failure.
+//! note: gpu-absence check is hardware-dependent on gpu hosts, and temp-file
+//! cleanup on write failure isn't reachable via cli flags alone
 
 use std::process::Command;
 
@@ -30,8 +9,7 @@ fn auton_bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_auton"))
 }
 
-/// Kills M05_seedlist_comma_cap: `batch --seeds` with exactly 1025 distinct
-/// comma-separated seeds must fail validation with exit code 2.
+/// 1025 distinct comma-separated seeds must fail with exit 2
 #[test]
 fn batch_rejects_1025_distinct_comma_separated_seeds() {
     let seeds = (0..1025)
@@ -63,8 +41,7 @@ fn batch_rejects_1025_distinct_comma_separated_seeds() {
     );
 }
 
-/// Kills M10_format_hash_prefix_len: `sweep --size 32 --agents 4 --years 0`
-/// must emit a `hash=<12 hex chars>` token of exact length 12.
+/// `hash=` token must be exact length 12 lowercase hex
 #[test]
 fn sweep_prints_exact_12_char_hex_hash_prefix() {
     let output = auton_bin()

@@ -1,4 +1,4 @@
-//! Orographic precipitation, biome classification, soil fertility, and chunk assembly.
+//! orographic precip, biome classification, soil fertility, chunk assembly
 
 use crate::minerals::{StratumMineral, generate_strata_column, is_ore_mineral};
 use crate::terrain::FAULT_ORE_BIT;
@@ -9,7 +9,7 @@ use auton_ca::{BaseTileStrata, CHUNK_DIM, CHUNK_TILES, DirtySparseGrid, StaticCh
 use auton_core::math::{clamp_finite, ln_1pf, sanitize_f32};
 use rayon::prelude::*;
 
-/// Computes quantized orographic precipitation (`0..=255`) across rows along the wind axis.
+/// quantized orographic precip (`0..=255`) along the wind axis
 pub(crate) fn compute_orographic_precip(
     w: usize,
     n: usize,
@@ -48,7 +48,7 @@ pub(crate) fn compute_orographic_precip(
     precip_q
 }
 
-/// Stage 4: Climate, biome synthesis, mineral strata, and chunk assembly.
+/// stage 4: climate, biomes, mineral strata, chunk assembly
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_chunks_and_summary(
     cfg: &WorldgenConfig,

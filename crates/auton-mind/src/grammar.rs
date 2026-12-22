@@ -34,7 +34,7 @@ impl PeerPattern {
     }
 }
 
-/// Bounded recursive AST node; slot 0 stays reserved as `Empty` sentinel.
+/// bounded recursive ast node; slot 0 reserved as empty sentinel
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum ExprNode {
     #[default]
@@ -49,7 +49,7 @@ pub enum ExprNode {
     ExpectOther { pattern: PeerPattern, cond: u16, action: u16 },
 }
 
-/// 16-byte signal/mark -> grammar AST binding (`conf_occ = occupied:1 | conf:7`).
+/// 16-byte signal/mark -> ast binding (`conf_occ = occupied:1 | conf:7`)
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct LexiconEntry {
@@ -168,7 +168,7 @@ pub fn intern_expr_slice(
         });
     }
 
-    // Pool full: evict first unreferenced slot using a 256-bit bitmap.
+    // pool full: evict first unreferenced slot via 256-bit bitmap
     let mut ref_bits = [0u64; 4];
     for &n in pool.iter().skip(1) {
         mark_children(n, &mut ref_bits);
@@ -186,7 +186,7 @@ pub fn intern_expr_slice(
     Err(GrammarError::PoolExhausted)
 }
 
-/// Bind signal waveform or mark motif; returns `Ok(true)` if promotion is needed below `LEXICON_CAPACITY`.
+/// bind signal or mark motif; ok(true) signals promotion below LEXICON_CAPACITY
 pub fn bind_lexicon_slice(
     lexicon: &mut [LexiconEntry],
     lex_len: &mut u8,
@@ -223,7 +223,7 @@ pub fn bind_lexicon_slice(
         return Ok(needs_promote);
     }
 
-    // K = 8 tournament eviction scored by confidence + 0.05 * uses.
+    // k=8 tournament eviction scored by confidence + 0.05 * uses
     let mut victim = 0usize;
     let mut worst_score = f32::INFINITY;
     for k in 0u64..8 {

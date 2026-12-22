@@ -1,6 +1,4 @@
-//! Stage 1A blind EBT gate tests for `auton-cli` (`auton` binary).
-//!
-//! Black-box CLI contract tests driven through `CARGO_BIN_EXE_auton`.
+//! black-box ebt tests for the `auton` binary
 
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -43,10 +41,6 @@ fn unique_tmp_path(label: &str) -> std::path::PathBuf {
         .as_nanos();
     std::env::temp_dir().join(format!("auton_cli_ebt_{label}_{}_{nanos}", std::process::id()))
 }
-
-// ---------------------------------------------------------------------------
-// Help & introspection
-// ---------------------------------------------------------------------------
 
 #[test]
 fn help_exits_zero_and_lists_all_subcommands() {
@@ -95,10 +89,6 @@ fn info_exits_zero_and_prints_clock_and_struct_sizes() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Soundness (ignored by default to keep gate runs fast)
-// ---------------------------------------------------------------------------
-
 #[test]
 #[ignore]
 fn soundness_default_dimensions_exits_zero_with_overall_pass() {
@@ -110,10 +100,6 @@ fn soundness_default_dimensions_exits_zero_with_overall_pass() {
         "expected `Overall: PASS` in soundness output:\n{text}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// GridSize validation (exit 2)
-// ---------------------------------------------------------------------------
 
 #[test]
 fn invalid_size_rejected_with_exit_2() {
@@ -134,10 +120,6 @@ fn invalid_size_rejected_with_exit_2() {
         assert_exit(&out, 2, &format!("batch --size {bad_size}"));
     }
 }
-
-// ---------------------------------------------------------------------------
-// Mutual exclusion & dependent flag constraints (exit 2)
-// ---------------------------------------------------------------------------
 
 #[test]
 fn sweep_archive_and_snapshot_dir_are_mutually_exclusive() {
@@ -174,10 +156,6 @@ fn batch_include_provenance_requires_parquet() {
     assert_exit(&out, 2, "batch --include-provenance without --parquet");
 }
 
-// ---------------------------------------------------------------------------
-// Typed enum validation (exit 2)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn sweep_invalid_profile_exits_2() {
     let out = run(&["sweep", "--profile", "typo"]);
@@ -207,10 +185,6 @@ fn batch_invalid_profile_exits_2() {
     ]);
     assert_exit(&out, 2, "batch --profile typo");
 }
-
-// ---------------------------------------------------------------------------
-// Batch --seeds and --ablations validation (exit 2)
-// ---------------------------------------------------------------------------
 
 #[test]
 fn batch_duplicate_seeds_exits_2() {
@@ -264,10 +238,6 @@ fn batch_invalid_ablations_exit_2() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// View bind address validation (exit 2)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn view_invalid_bind_address_exits_2() {
     let out = run(&[
@@ -279,10 +249,6 @@ fn view_invalid_bind_address_exits_2() {
     ]);
     assert_exit(&out, 2, "view --bind not-an-ip-address");
 }
-
-// ---------------------------------------------------------------------------
-// Missing archive runtime errors (exit 1)
-// ---------------------------------------------------------------------------
 
 #[test]
 fn synopsis_nonexistent_archive_exits_1() {
@@ -316,10 +282,6 @@ fn export_nonexistent_archive_exits_1() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Explicit GPU backend handling (exit 0 with GPU or explicit exit 1 error)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn sweep_backend_gpu_handles_absence_explicitly() {
     let out = run(&[
@@ -335,7 +297,7 @@ fn sweep_backend_gpu_handles_absence_explicitly() {
     ]);
     match exit_code(&out) {
         Some(0) => {
-            // GPU is available and sweep succeeded cleanly.
+            // gpu available
         }
         Some(1) => {
             let err = stderr_str(&out);

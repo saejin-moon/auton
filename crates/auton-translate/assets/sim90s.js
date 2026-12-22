@@ -1,7 +1,4 @@
-// AUTON // 1993 Sim-Workstation Pure-Canvas Desktop UI (Option A: Classic Beveled Gray)
-// Strictly local, zero external CDNs, zero rounded corners, chunky bold 8x12 bitmap font,
-// Multi-Color 4x4 Bayer Cultural Atlas, High-Contrast Co-Habitation Zones, and Obsidian-Style
-// Live Animated Faction Constellation Graph.
+// local pure-canvas viewer ui using 8x12 bitmap font and 4x4 bayer atlas
 (function () {
   "use strict";
 
@@ -30,7 +27,7 @@
     ok: "#005a28",
   };
 
-  // Upscaled 1993 Classic-Gray Chrome Metrics (~1.45x for bold 8x12 readability)
+  // chrome metrics scaled for 8x12 font
   const H_TOP = 36;
   const H_SUB = 34;
   const Y_SUB = H_TOP + H_SUB; // 70
@@ -38,7 +35,7 @@
   const H_TITLE = 24;
   const H_FSTRIP = 30;
 
-  // --- GLOBAL STATE ---
+  // global state
   let W = window.innerWidth;
   let H = window.innerHeight;
   let DPR = 1;
@@ -53,7 +50,7 @@
   let currentYear = 0;
   let playTimer = null;
 
-  // Map state
+  // map state
   let mapCam = { x: 128, y: 128, zoom: 2.0 };
   let baseLayer = "terrain";
   let heatLayers = { scent: true, pathogens: false, structures: true, compaction: false, marks: false, em_pulses: false };
@@ -71,7 +68,7 @@
   let hoveredMapHub = null;
   let pinnedMapHub = null;
 
-  // Per-cluster crisp 8x8 diagonal hatch pattern cache for consistent 12-color zones
+  // per-cluster 8x8 diagonal hatch pattern cache
   const hatchCache = new Map();
   function parseHexRgb(hex) {
     if (!hex || hex[0] !== "#" || hex.length < 7) return [240, 140, 255];
@@ -102,22 +99,22 @@
     return pat;
   }
 
-  // --- OBSIDIAN-STYLE ALL-NODES CONSTELLATION ENGINE ---
+  // constellation graph engine
   let netData = null;
   let netLayout = "constellation"; // "constellation" | "generation" | "map"
   let netEdgesOn = { tom_positive: true, tom_fear: true, lineage: true, genetic_similarity: true, co_parent: true, dialect: false };
   let netCam = { ox: 0, oy: 0, zoom: 1.0 };
-  let simNodes = new Map(); // id -> sim node obj (kept for compatibility & O(1) lookup)
-  let simNodeList = []; // flat array of { idx, id, nd, x, y, vx, vy, deg, r, group, color, fade }
+  let simNodes = new Map(); // id -> sim node obj
+  let simNodeList = []; // flat array of node state
   let simEdges = []; // pre-resolved { srcIdx, dstIdx, kind, raw }
-  let simAdj = new Map(); // id -> Set<peerId> (for currently active edges)
+  let simAdj = new Map(); // id -> Set<peerId>
   let simFactionAnchors = new Map(); // factionId -> { x, y, color, count }
   let simFactionLabels = []; // [{ id, x, y, w, h, color, count }]
-  let simStaticBoxes = []; // used for generation & map layouts
+  let simStaticBoxes = []; // generation & map layouts
   let simAlpha = 0.0;
   let rafId = null;
 
-  // Zero-allocation Int32Array spatial hash buffers & settled idle web offscreen cache
+  // zero-alloc int32array spatial hash buffers & offscreen idle cache
   const GRID_BUCKETS = 4096;
   const gridHead = new Int32Array(GRID_BUCKETS);
   let nodeNext = new Int32Array(0);
@@ -131,7 +128,7 @@
   let hoveredFactionId = null;
   let dragSimNode = null;
 
-  // Culture bipartite state
+  // culture bipartite state
   let cultData = null;
   let cultMultiOnly = true;
   let cultShowSymbols = true;
@@ -142,20 +139,20 @@
   let hoveredCultNode = null;
   let cultRowBoxes = [];
 
-  // Lab split-screen state
+  // lab split-screen state
   let labLayer = "terrain";
   let labCam = { ox: 0, oy: 0, zoom: 1.0 };
   let labRasterA = null;
   let labRasterB = null;
 
-  // Chronicle & Inspector state
+  // chronicle & inspector state
   let chronCat = "ALL";
   let inspectData = null;
   let hoverStatus = "CLICK MAP OR NODE TO INSPECT · DRAG TO PAN · WHEEL TO ZOOM";
   let toastText = "";
   let toastUntil = 0;
 
-  // Floating 1990s windows (proportionally upscaled + resizable minW/minH)
+  // floating windows (with resizable minW/minH)
   const windows = [
     { id: "layers",    title: "LAYERS",           x: 10,  y: H_TOP + 10,  w: 248, h: 536, minW: 220, minH: 240, open: true,  min: false, scroll: 0, maxScroll: 0 },
     { id: "time",      title: "TIME DECK",        x: 10,  y: H_TOP + 556, w: 326, h: 122, minW: 296, minH: 118, open: true,  min: false, scroll: 0, maxScroll: 0 },
@@ -175,14 +172,14 @@
     }
   }
 
-  // Immediate-mode hitboxes rebuilt each frame (layered for strict z-order occlusion)
+  // immediate-mode hitboxes rebuilt each frame in z-order
   let hitboxes = [];
   let currentHitLayer = "backdrop";
   function addHit(x, y, w, h, onClick, cursor) {
     hitboxes.push({ x, y, w, h, layer: currentHitLayer, onClick, cursor: cursor || "pointer" });
   }
 
-  // Interaction state
+  // interaction state
   let mouse = { x: 0, y: 0, down: false };
   let dragWin = null;
   let resizeWin = null;
@@ -192,7 +189,7 @@
   let didInitialFit = false;
   let didDockInspector = false;
 
-  // --- DRAWING PRIMITIVES (0px SHARP 1993 BEVELS) ---
+  // bevel drawing primitives
   function rect(x, y, w, h, fill) {
     ctx.fillStyle = fill;
     ctx.fillRect(Math.floor(x), Math.floor(y), Math.floor(w), Math.floor(h));
@@ -260,7 +257,7 @@
     addHit(x, y, w, 20, onClick);
   }
 
-  // Deterministic procedural 7x7 symmetric pixel glyph from full 64-bit hex string
+  // deterministic 7x7 symmetric glyph from 64-bit hex string
   function drawPixelGlyph(bitsStr, x, y, cellPx, fg, bg) {
     const s = cellPx || 2;
     const total = s * 7 + 2;
@@ -292,7 +289,7 @@
     render();
   }
 
-  // --- NETWORK / DATA FETCHING (Single-entry LRU cache + try/catch) ---
+  // network / data fetching (single-entry lru cache)
   async function fetchRaster(yr, layer, run) {
     const key = `${run}:${yr}:${layer}`;
     if (rasterCache.has(key)) {
@@ -565,7 +562,7 @@
     render();
   }
 
-  // --- MAP CAMERA ---
+  // map camera
   function fitMapCamera() {
     if (!meta) return;
     const availW = W - 20;
@@ -581,7 +578,7 @@
     return [(sx - W / 2) / mapCam.zoom + mapCam.x, (sy - (H + H_TOP - H_BOT) / 2) / mapCam.zoom + mapCam.y];
   }
 
-  // --- OBSIDIAN-STYLE ANIMATED CONSTELLATION ENGINE ---
+  // constellation engine
   function isEdgeVisible(e) {
     return !!netEdgesOn[e.kind] || (e.kind === "co_parent" && !!netEdgesOn.genetic_similarity);
   }
@@ -651,7 +648,7 @@
     if (nodeNext.length < nodes.length) nodeNext = new Int32Array(nodes.length);
 
     if (netLayout === "constellation") {
-      // Scale constellation spacing smoothly for large populated campaigns (`N = 200..5,000+`)
+      // scale spacing for large runs (N = 200..5,000+)
       const golden = 2.399963229728653;
       const nonSol = factions.filter((f) => f.id !== "solitary");
       const baseSpacing = nodes.length > 900 ? 225 : 175;
@@ -778,7 +775,7 @@
     const alpha = Math.max(0.02, simAlpha);
     invalidateWebCache();
 
-    // 1. Zero-allocation integer linked-list spatial hash repulsion (O(N) -> 60 FPS for 5,000+ nodes!)
+    // int linked-list spatial hash repulsion
     const cellSz = 56;
     gridHead.fill(-1);
     for (let i = 0; i < nLen; i++) {
@@ -822,7 +819,7 @@
       }
     }
 
-    // 2. Integer-indexed active edge springs (zero string Map lookups!)
+    // integer-indexed active edge springs
     for (let i = 0; i < simEdges.length; i++) {
       const e = simEdges[i];
       const a = simNodeList[e.srcIdx];
@@ -840,7 +837,7 @@
       b.vx -= fx; b.vy -= fy;
     }
 
-    // 3. Faction constellation gravity + inter-faction galaxy separation
+    // faction gravity + inter-faction separation
     if (simFactionAnchors.size > 1) {
       const fList = Array.from(simFactionAnchors.values());
       for (let i = 0; i < fList.length; i++) {
@@ -937,7 +934,7 @@
     }
   }
 
-  // Screen-space bounding-box de-confliction with radial spiral offset search + leader tick
+  // screen-space bbox de-confliction with radial spiral search
   function placeLabelOffset(placed, cx, cy, lw, lh, allowOffset) {
     const offsets = allowOffset
       ? [[0, 0], [0, -19], [0, 19], [58, 0], [-58, 0], [46, -19], [-46, -19], [46, 19], [-46, 19], [0, -36], [0, 36]]
@@ -973,7 +970,7 @@
     return true;
   }
 
-  // --- BACKDROP RENDERERS ---
+  // backdrop renderers
   function drawMapBackdrop() {
     rect(0, H_TOP, W, H - H_TOP - H_BOT, PAL.mapBg);
     if (!meta) {
@@ -1011,7 +1008,7 @@
       }
     }
 
-    // Multi-Color 4x4 Bayer Cultural Atlas raster (replaces yellow polygon soup!)
+    // 4x4 bayer cultural atlas raster
     if (commLayers.dialect) {
       const cultR = rasterCache.get(`primary:${currentYear}:culture`);
       if (cultR) {
@@ -1025,7 +1022,7 @@
       if (r) ctx.drawImage(r.canvas, Math.floor(x0), Math.floor(y0), Math.ceil(drawW), Math.ceil(drawH));
     }
 
-    // Crisp 1px map frame
+    // 1px map frame
     ctx.strokeStyle = "#486880";
     ctx.lineWidth = 1;
     ctx.strokeRect(Math.floor(x0) - 0.5, Math.floor(y0) - 0.5, Math.ceil(drawW) + 1, Math.ceil(drawH) + 1);
@@ -1034,7 +1031,7 @@
       const placedLabels = [];
       const communities = overlay.communities || [];
 
-      // 1a. Per-cluster colored Co-Habitation (Spatial DBSCAN) dashed double-stroked zones
+      // co-habitation (spatial dbscan) dashed zones
       for (const c of communities) {
         if (c.layer !== "spatial") continue;
         if (!commLayers.spatial || !c.hull || c.hull.length < 3) continue;
@@ -1063,13 +1060,13 @@
         ctx.restore();
       }
 
-      // 1b. Social Bonds: clean macro inter-faction trust bridges, short local tethers, and scaled faction hubs
+      // social bonds: inter-faction bridges, short local tethers, faction hubs
       if (commLayers.social) {
         const activeHub = hoveredMapHub || pinnedMapHub;
         const bridges = overlay.social_bridges || [];
         const links = overlay.social_links || [];
 
-        // Subtle short intra-cluster neighborhood tethers (`dist <= 28`), bright only for focused hub
+        // short intra-cluster tethers (`dist <= 28`), bright only for focused hub
         if (links.length) {
           ctx.save();
           for (let i = 0; i < links.length; i++) {
@@ -1088,7 +1085,7 @@
           ctx.restore();
         }
 
-        // Weighted inter-faction trust bridges between major faction hubs (<= 24 readable arteries!)
+        // inter-faction trust bridges between major hubs (<= 24)
         if (bridges.length) {
           let maxCount = 1;
           for (let i = 0; i < bridges.length; i++) {
@@ -1110,7 +1107,7 @@
             const my = (sy1 + sy2) * 0.5 + (dx / len) * bend;
             const col = b.color_hex || "#38d9f5";
 
-            // Dark casing + crisp colored bridge ribbon
+            // dark casing + colored bridge ribbon
             ctx.globalAlpha = alpha * 0.85;
             ctx.strokeStyle = "rgba(6, 10, 16, 0.92)";
             ctx.lineWidth = widthPx + 2.2;
@@ -1145,7 +1142,7 @@
           ctx.restore();
         }
 
-        // Focused faction: draw geographic spoke rays & glowing rings on its actual member positions!
+        // focused faction spoke rays & member rings
         if (activeHub && overlay.agents) {
           const hubC = communities.find((c) => c.id === activeHub);
           if (hubC) {
@@ -1176,7 +1173,7 @@
           }
         }
 
-        // Scaled solid faction hub nodes (radius ~ sqrt(member_count)) so large factions stand out immediately!
+        // hub nodes scaled by sqrt(member_count)
         for (const c of communities) {
           if (c.layer !== "social") continue;
           const pt = c.core_point || c.centroid;
@@ -1201,7 +1198,7 @@
         }
       }
 
-      // 2. Pixel sprites for physical assemblies
+      // assembly pixel sprites
       if (spriteLayers.assemblies) {
         for (const a of overlay.assemblies || []) {
           const [sx, sy] = mapWorldToScreen(a.x, a.y);
@@ -1214,7 +1211,7 @@
         }
       }
 
-      // 3. WebGL2 instanced sprites for large populations (falls back to 2D pixel sprites)
+      // webgl2 instanced sprites for large populations (2d fallback)
       if (spriteLayers.agents) {
         const useGl = agentsBin && agentsBin.year === currentYear && agentsBin.count > 0 && initGlSprites();
         if (useGl && glSprite && glSprite.canvas) {
@@ -1268,7 +1265,7 @@
         }
       }
 
-      // 4. Bold spiral-nudged labels (show major/focused social hubs at overview zoom; all when zoomed >= 4x)
+      // spiral-nudged labels (major hubs at overview; all when zoom >= 4x)
       const activeSocialHub = hoveredMapHub || pinnedMapHub;
       const labelComms = communities
         .filter((c) => commLayers[c.layer] && (c.layer !== "social" || c.member_count >= 5 || c.id === activeSocialHub || mapCam.zoom >= 4.0))
@@ -1308,7 +1305,7 @@
       }
     }
 
-    // Selected entity cross-year migration/life breadcrumb path
+    // selected entity cross-year breadcrumb path
     if (selectedPath && selectedPath.length >= 2) {
       ctx.save();
       ctx.strokeStyle = "#000000";
@@ -1334,7 +1331,7 @@
   function drawAgentsBackdrop() {
     rect(0, H_TOP, W, H - H_TOP - H_BOT, PAL.graphBg);
 
-    // Upscaled 1990s mode toolbar strip
+    // mode toolbar strip
     bevelRaised(0, H_TOP, W, H_SUB, PAL.face);
     let bx = 8;
     const by = H_TOP + 4;
@@ -1396,13 +1393,13 @@
     const toS = (p) => [p.x * netCam.zoom + netCam.ox, p.y * netCam.zoom + netCam.oy];
     const graphH = Math.max(0, H - Y_SUB - H_BOT - H_FSTRIP);
 
-    // Clip constellation strictly inside [0, Y_SUB, W, graphH]
+    // clip constellation inside [0, Y_SUB, W, graphH]
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, Y_SUB, W, graphH);
     ctx.clip();
 
-    // Subtle 1990s tactical grid dots in deep background
+    // background grid dots
     ctx.fillStyle = "#122130";
     const gStep = 48;
     const gx0 = ((netCam.ox % gStep) + gStep) % gStep;
@@ -1413,7 +1410,7 @@
       }
     }
 
-    // Static boxes for GENERATION / MAP POS layouts
+    // static boxes for generation / map pos layouts
     for (const box of simStaticBoxes) {
       const [x1, y1] = toS({ x: box.x, y: box.y });
       const bw = box.w * netCam.zoom;
@@ -1451,7 +1448,7 @@
       }
     }
 
-    // 1. Batched & Offscreen-Cached Gossamer Edge Rendering (60 FPS for 2,000-5,000+ nodes!)
+    // batched & offscreen-cached edge rendering
     const drawBatchedIdleWeb = (targetCtx, yOff) => {
       const byCol = new Map();
       const bridges = [];
@@ -1519,7 +1516,7 @@
     }
 
     if (hasFocus) {
-      // Stroke ONLY the focused node's or faction's connections batched by edge kind (~6 stroke calls!)
+      // stroke focused node/faction edges batched by kind
       const focByKind = new Map();
       for (let i = 0; i < simEdges.length; i++) {
         const se = simEdges[i];
@@ -1549,7 +1546,7 @@
       ctx.globalAlpha = 1.0;
     }
 
-    // 2. Draw crisp 1990s constellation nodes (colored by social faction, sized by degree!)
+    // constellation nodes colored by faction, sized by degree
     const factionCom = new Map(); // group -> { sx, sy, cnt, color }
     for (let i = 0; i < simNodeList.length; i++) {
       const n = simNodeList[i];
@@ -1571,14 +1568,14 @@
       }
       rect(sx - ir - 1, sy - ir - 1, (ir + 1) * 2, (ir + 1) * 2, "#050a0f");
       rect(sx - ir, sy - ir, ir * 2, ir * 2, n.color);
-      // Crisp 1990s specular pixel highlight on hubs & hovered stars
+      // specular highlight on hubs & hovered nodes
       if (ir >= 4 || isHov) {
         rect(sx - ir + 1, sy - ir + 1, 2, 2, "#ffffff");
       }
     }
     ctx.globalAlpha = 1.0;
 
-    // 3. Adaptive de-conflicted organism labels (always shown for focused ego-web, or when zoomed in!)
+    // de-conflicted labels (focused ego-web or zoomed in)
     const placedNodeLabels = [];
     if (activeNode || netCam.zoom >= 1.32 || simNodeList.length <= 45) {
       const candidates = activeNode
@@ -1599,7 +1596,7 @@
       }
     }
 
-    // 4. Floating Constellation Faction Labels (hoverable to illuminate entire faction!)
+    // floating faction labels (hoverable)
     simFactionLabels = [];
     if (netLayout === "constellation") {
       const fEntries = Array.from(factionCom.entries()).sort((a, b) => b[1].cnt - a[1].cnt);
@@ -1628,7 +1625,7 @@
 
     ctx.restore(); // end constellation clip
 
-    // 5. Bottom Hoverable Faction Strip (sweep mouse across factions to light up the whole web!)
+    // bottom hoverable faction strip
     const stripY = H - H_BOT - H_FSTRIP;
     bevelRaised(0, stripY, W, H_FSTRIP, PAL.face);
     let fx = 8;
@@ -1659,7 +1656,7 @@
       fx += cw + 4;
     }
 
-    // 6. Hover tooltip explaining WHY the organism is connected
+    // hover tooltip for edge reason
     if (hoveredNetNode) {
       const idToLabel = new Map(netData.nodes.map((n) => [n.id, n.label]));
       const rawLines = [
@@ -1697,7 +1694,7 @@
     drawCheckbox(bx, cyChk, 110, "SYMBOLS", cultShowSymbols, "#ffbf30", () => { cultShowSymbols = !cultShowSymbols; render(); }); bx += 114;
     drawCheckbox(bx, cyChk, 102, "HABITS", cultShowHabits, "#55ffff", () => { cultShowHabits = !cultShowHabits; render(); }); bx += 110;
 
-    // Search box (click to type via hidden kbdBridge)
+    // search box (uses hidden kbdBridge)
     const sbW = 248;
     bevelSunken(bx, H_TOP + 4, sbW, 26, cultSearchActive ? "#ffffcc" : PAL.well);
     const sLbl = cultSearch ? `FIND: ${cultSearch}_` : "CLICK TO FILTER GLYPHS...";
@@ -1888,7 +1885,7 @@
     drawHalf(halfW + 2, W - halfW - 2, labRasterB, "COMPARE");
   }
 
-  // --- FLOATING 1990s WINDOWS (Draggable, Minimizable & Win95-Style Resizable) ---
+  // floating windows (drag, minimize, resize)
   function detectResizeEdge(win, mx, my) {
     if (!win || !win.open || win.min) return null;
     const grab = 6;
@@ -1932,7 +1929,7 @@
     });
     if (!win.min) {
       if (drawBody) drawBody(win);
-      // Classic 1993 bottom-right 3-tick diagonal resize grip
+      // bottom-right 3-tick resize grip
       const gx = Math.floor(win.x + win.w - 4);
       const gy = Math.floor(win.y + win.h - 4);
       for (let k = 0; k < 3; k++) {
@@ -2540,7 +2537,7 @@
     ctx.restore();
   }
 
-  // --- TOP MENU BAR & BOTTOM STATUS/TASKBAR ---
+  // top menu bar & bottom status/taskbar
   function drawTopMenuBar() {
     bevelRaised(0, 0, W, H_TOP, PAL.face);
     let x = 6;
@@ -2610,7 +2607,7 @@
     }
   }
 
-  // --- MASTER RENDER LOOP ---
+  // master render loop
   function render() {
     hitboxes = [];
     currentHitLayer = "backdrop";
@@ -2637,7 +2634,7 @@
     drawBottomStatusBar();
   }
 
-  // --- INPUT & WINDOW MANAGER HIT-TESTING ---
+  // input & window manager hit-testing
   function hitWindowAt(mx, my) {
     if (my < H_TOP || my >= H - H_BOT) return null;
     for (let i = windows.length - 1; i >= 0; i--) {
@@ -2742,7 +2739,7 @@
       if (mode === "map") {
         dragBackdrop = { kind: "map", x: mx, y: my, cx: mapCam.x, cy: mapCam.y };
       } else if (mode === "agents" && my > Y_SUB && my < H - H_BOT - H_FSTRIP) {
-        // Grab-and-drag an individual organism node (Obsidian elastic web!)
+        // drag individual organism node
         const hitN = findSimNodeAt(mx, my);
         if (hitN && netLayout === "constellation") {
           dragSimNode = hitN;
@@ -2750,7 +2747,7 @@
           ensureAnimLoop();
           return;
         }
-        // Or click a floating faction label
+        // click floating faction label
         const fl = findFactionLabelAt(mx, my);
         if (fl && !fl.isChip && fl.id !== "solitary") {
           clickedUiOnDown = true;
@@ -2945,7 +2942,7 @@
 
     if (wasSimDrag) {
       if (dragMoved <= 6) {
-        // Click without dragging -> pin ego-network & open Inspector!
+        // click without drag -> pin ego-network & open inspector
         pinnedNetNode = (pinnedNetNode && pinnedNetNode.id === wasSimDrag.nd.id) ? null : wasSimDrag.nd;
         if (wasSimDrag.nd.entity_url) inspectEntity(wasSimDrag.nd.entity_url);
         ensureAnimLoop();
@@ -3057,7 +3054,7 @@
       mapCam.y += (syAfter - my) / mapCam.zoom;
       render();
     } else if (mode === "agents") {
-      // Zoom smoothly centered on cursor!
+      // zoom centered on cursor
       const wx = (mx - netCam.ox) / netCam.zoom;
       const wy = (my - netCam.oy) / netCam.zoom;
       const f = e.deltaY < 0 ? 1.16 : 0.86;
@@ -3137,7 +3134,7 @@
     } catch (_e) {}
   }
 
-  // --- BOOT ---
+  // boot
   async function boot() {
     resize();
     try {

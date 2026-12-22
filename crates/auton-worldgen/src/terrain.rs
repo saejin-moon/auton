@@ -1,4 +1,4 @@
-//! Tectonic basin generation, lithology assignment, coastlines, and procedural noise.
+//! tectonic basins, lithology, coastlines, and noise
 
 use crate::types::{LITHOLOGY_COUNT, WorldgenConfig};
 use auton_core::DetRng;
@@ -18,7 +18,7 @@ pub(crate) struct TectonicField {
     pub(crate) meta_bits: Vec<u8>,
 }
 
-/// Stage 1: Tectonic plates, sutures, fault arcs, lithology, and coastlines.
+/// stage 1: plates, sutures, fault arcs, lithology, coastlines
 pub(crate) fn generate_tectonics(
     cfg: &WorldgenConfig,
     w: usize,
@@ -56,13 +56,13 @@ pub(crate) fn generate_tectonics(
             for x in 0..w {
                 let nx = (x as f32 + 0.5) * inv_w;
 
-                // Domain-warped coordinates
+                // domain-warped coords
                 let warp_x = (fbm_2d(nx * 3.1, ny * 3.1, seed ^ 0x1111, 3) - 0.5) * 0.22;
                 let warp_y = (fbm_2d(nx * 3.1 + 7.3, ny * 3.1 - 4.1, seed ^ 0x2222, 3) - 0.5) * 0.22;
                 let wx = nx + warp_x;
                 let wy = ny + warp_y;
 
-                // Two nearest Voronoi basins
+                // two nearest voronoi basins
                 let mut d1 = f32::INFINITY;
                 let mut d2 = f32::INFINITY;
                 let mut best_v = 0usize;
@@ -95,7 +95,7 @@ pub(crate) fn generate_tectonics(
                 let fault_band = fault_t * fault_t;
                 let fault = (0.65 * suture + 0.55 * fault_band).min(1.0);
 
-                // Continental mask with organic coastline fBM, radial falloff, and border taper
+                // continental mask: coastline fbm, radial falloff, border taper
                 let dx_c = nx - 0.5;
                 let dy_c = ny - 0.5;
                 let r_c = (dx_c * dx_c + dy_c * dy_c).sqrt() * 2.0;
@@ -113,10 +113,10 @@ pub(crate) fn generate_tectonics(
                     (coast_n * 0.78 + island_n * 0.22 - (r_c * 0.50 - 0.16)) * border_taper;
                 let is_land = cont_raw > 0.22 && edge_d > 0.008;
 
-                // Lithology derived from basin + slow geological fBM
+                // lithology from basin + slow fbm
                 let lith_n = fbm_2d(wx * 5.0 + 11.1, wy * 5.0 - 9.4, seed ^ 0x7777, 2);
                 let lith_idx = if fault > 0.45 {
-                    ((lith_n * 3.0) as usize).min(2) // Granite / Basalt / Metamorphic near sutures
+                    ((lith_n * 3.0) as usize).min(2) // granite/basalt/metamorphic near sutures
                 } else {
                     ((lith_n * (LITHOLOGY_COUNT as f32)) as usize).min(LITHOLOGY_COUNT - 1)
                 };

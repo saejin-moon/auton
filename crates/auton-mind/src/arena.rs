@@ -30,7 +30,7 @@ fn unpack_temp_c(q: i16) -> f32 {
     (q as f32) * (300.0 / 32_767.0)
 }
 
-/// 8-byte observable surface `[0..16 bio | 16..32 dialect | 32..48 carried | 48..64 posture]`.
+/// 8-byte surface: `[0..16 bio | 16..32 dialect | 32..48 carried | 48..64 posture]`
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct ObservableSurface(pub u64);
@@ -86,7 +86,7 @@ impl ObservableSurface {
     }
 }
 
-/// 64-byte single-cache-line hot agent state with quantized normalized vitals.
+/// 64-byte single-cache-line hot agent state with quantized vitals
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct HotAgentState {
@@ -245,7 +245,6 @@ impl HotAgentState {
     }
 }
 
-/// Named bundle of the six per-agent slab handles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct AgentHandles {
     pub episodes: SlabHandle,
@@ -256,7 +255,7 @@ pub struct AgentHandles {
     pub toms: SlabHandle,
 }
 
-/// Compact per-agent mind header storing genome, slab handles, cached phenotype, and indices.
+/// compact per-agent mind header (genome, slab handles, cached phenotype)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentMind {
     pub genome: Genome64,

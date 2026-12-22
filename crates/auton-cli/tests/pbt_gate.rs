@@ -1,7 +1,4 @@
-//! Blind black-box property-based tests for `auton` CLI validation invariants.
-//!
-//! Encodes contract guarantees from `specs/auton-cli/SPEC.md` using `proptest`
-//! and `std::process::Command` against `CARGO_BIN_EXE_auton`.
+//! property-based tests for `auton` cli validation invariants
 
 use proptest::prelude::*;
 use std::process::{Command, Output};
@@ -35,20 +32,20 @@ fn unknown_profile() -> impl Strategy<Value = String> {
 
 fn malformed_seeds() -> impl Strategy<Value = String> {
     prop_oneof![
-        // Inverted half-open range: start > end
+        // inverted half-open range
         (1u64..1000, 0u64..999)
             .prop_filter("start must exceed end", |(a, b)| a > b)
             .prop_map(|(a, b)| format!("{a}..{b}")),
-        // Inverted inclusive range: start > end
+        // inverted inclusive range
         (1u64..1000, 0u64..999)
             .prop_filter("start must exceed end", |(a, b)| a > b)
             .prop_map(|(a, b)| format!("{a}..={b}")),
-        // Empty half-open range: start == end
+        // empty half-open range
         (0u64..1000).prop_map(|a| format!("{a}..{a}")),
-        // Empty comma-separated entries
+        // empty comma-separated entry
         (0u64..1000, 0u64..1000).prop_map(|(a, b)| format!("{a},,{b}")),
         Just(String::new()),
-        // Non-numeric token
+        // non-numeric token
         "[a-zA-Z]{1,12}",
     ]
 }

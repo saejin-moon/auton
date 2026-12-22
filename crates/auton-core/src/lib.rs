@@ -1,8 +1,4 @@
-//! Core foundational primitives for `auton`.
-//!
-//! Provides deterministic clock, typed generational handles and slot pool,
-//! deterministic `f32` math primitives, counter-based ChaCha8 PRNG,
-//! simulation/ablation/scale configuration, and integrity-checked snapshot framing.
+//! core primitives: clock, generational slot pool, det f32 math, chacha8 rng, config, snapshots
 
 pub mod config;
 pub mod ids;

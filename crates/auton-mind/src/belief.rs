@@ -14,7 +14,7 @@ pub struct ChunkTile {
 
 const _: () = assert!(core::mem::size_of::<ChunkTile>() == 4);
 
-/// 16-byte compact episode trace (`occupied:1 | access_tier:3 | motor_prim:4`).
+/// 16-byte episode trace (`occupied:1 | access_tier:3 | motor_prim:4`)
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Episode {
@@ -133,7 +133,7 @@ pub fn record_episode_slice(
         return Ok(Some(idx));
     }
 
-    // K = 8 deterministic ACT-R tournament eviction.
+    // k=8 deterministic act-r tournament eviction
     let len = episodes.len();
     let mut victim = 0usize;
     let mut worst_act = f32::INFINITY;

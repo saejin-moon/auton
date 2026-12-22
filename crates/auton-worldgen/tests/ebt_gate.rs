@@ -1,7 +1,4 @@
-//! Stage 1A Black-Box EBT Gate tests for `auton-worldgen`.
-//!
-//! Covers the locked public contract in `specs/auton-worldgen/SPEC.md` and
-//! `crates/auton-worldgen/src/lib.rs` without assuming internal implementation details.
+//! black-box ebt tests for `auton-worldgen`
 
 use auton_ca::CHUNK_DIM;
 use auton_worldgen::{
@@ -406,7 +403,7 @@ fn generate_world_is_deterministic_with_valid_summary_and_chunks() {
     assert!(summary_a.min_elevation_m <= summary_a.max_elevation_m);
     assert!(summary_a.max_river_discharge >= 0.0);
 
-    // Quantitative floor invariants from SPEC.md for 128x128, seed = 42.
+    // quantitative floors for 128x128, seed = 42
     assert!(summary_a.max_river_discharge > 200.0);
     assert!(summary_a.vegetated_land_tiles > 1200);
     assert!(summary_a.mineral_deposit_tiles > 200);

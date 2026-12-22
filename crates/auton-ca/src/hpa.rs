@@ -8,9 +8,8 @@ const DIR_E: usize = 0;
 const DIR_W: usize = 1;
 const DIR_S: usize = 2;
 const DIR_N: usize = 3;
-const L1_SHIFT: usize = 3; // 8x8 chunks per L1 cluster
+const L1_SHIFT: usize = 3; // 8x8 chunks per l1 cluster
 
-/// Errors returned by fallible HPA* portal graph operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PortalError {
     InvalidGridDimensions,
@@ -75,7 +74,7 @@ const SCRATCH_CAP: usize = 4096;
 const SCRATCH_MASK: usize = SCRATCH_CAP - 1;
 const EMPTY_KEY: u32 = u32::MAX;
 
-/// Bounded open-addressed A* scratch space (no global mutable state).
+/// bounded open-addressed a* scratch space
 #[derive(Debug, Clone)]
 pub struct AStarScratch {
     keys: Vec<u32>,
@@ -214,7 +213,7 @@ fn compute_border_portals(
 }
 
 fn compute_internal_conn(grid: &DirtySparseGrid, spec: PassabilitySpec, c: ChunkCoord) -> u16 {
-    // Compute 4-connected border reachability bitmask between sides (E=0, W=1, S=2, N=3)
+    // 4-connected border reachability bitmask between sides (e=0, w=1, s=2, n=3)
     let bx = (c.cx as usize) * CHUNK_DIM;
     let by = (c.cy as usize) * CHUNK_DIM;
     let mut mask = 0u16;
@@ -247,7 +246,7 @@ fn compute_internal_conn(grid: &DirtySparseGrid, spec: PassabilitySpec, c: Chunk
     mask
 }
 
-/// 2-level hierarchical HPA* portal graph (chunk edges + `8x8` L1 super-cluster bridges).
+/// 2-level hpa* portal graph (chunk edges + 8x8 l1 super-cluster bridges)
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PortalGraph {
     pub chunks_x: u16,
@@ -521,7 +520,7 @@ impl PortalGraph {
             return Ok(None);
         }
 
-        // Walk parent chain back from goal to the immediate neighbor of start
+        // walk parent chain back to the step immediately after start
         let mut cur = goal_i;
         while let Some(p) = scratch.get_parent(cur) {
             if p == start_i {

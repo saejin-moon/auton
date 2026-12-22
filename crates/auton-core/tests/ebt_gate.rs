@@ -1,7 +1,4 @@
-//! Stage 1A Blind Example-Based Tests (EBT) for `auton-core`.
-//!
-//! Written strictly from `SPEC.md` and `crates/auton-core/src/lib.rs`.
-//! Covers all six public modules: `time`, `ids`, `math`, `rng`, `config`, and `snapshot`.
+//! ebt tests for `auton-core`
 
 use auton_core::config::{
     AblationConfig, ConfigError, ProfileConfig, ProfileKind, ScaleConfig,
@@ -83,10 +80,6 @@ impl Drop for TempDirGuard {
     }
 }
 
-// ============================================================================
-// time
-// ============================================================================
-
 #[test]
 fn time_constants_match_spec() {
     assert_eq!(MINUTES_PER_TICK, 10);
@@ -166,10 +159,6 @@ fn time_boundaries_and_decomposition() {
     );
 }
 
-// ============================================================================
-// ids
-// ============================================================================
-
 #[derive(Serialize, Deserialize)]
 struct RawSlot<T> {
     generation: u32,
@@ -238,7 +227,7 @@ fn ids_slot_pool_crud_and_stale_rejection() {
     assert_eq!(pool.get_mut(b), None);
     assert_eq!(pool.remove(b), Ok(None));
 
-    // Reusing freed slot must assign a new generation and keep old ID stale.
+    // reused slot must bump gen so old id stays stale
     let d = pool.insert("delta").unwrap();
     assert_eq!(d.index(), b.index());
     assert_ne!(d.generation(), b.generation());
@@ -260,7 +249,7 @@ fn ids_slot_pool_iter_and_iter_mut_ascending_index() {
     let id2 = pool.insert(30).unwrap();
     let id3 = pool.insert(40).unwrap();
 
-    // Create holes and refill in non-sequential order.
+    // create holes and refill out of order
     assert_eq!(pool.remove(id1), Ok(Some(20)));
     assert_eq!(pool.remove(id2), Ok(Some(30)));
     let _id2_new = pool.insert(200).unwrap();
@@ -299,7 +288,7 @@ fn ids_slot_pool_generation_exhaustion_leaves_slot_live() {
         pool.remove(id),
         Err(PoolError::GenerationExhausted { index: 0 })
     );
-    // Slot must remain live and unchanged.
+    // slot must stay live and untouched
     assert!(pool.contains(id));
     assert_eq!(pool.get(id), Some(&777u64));
     assert_eq!(pool.len(), 1);
@@ -307,7 +296,7 @@ fn ids_slot_pool_generation_exhaustion_leaves_slot_live() {
 
 #[test]
 fn ids_slot_pool_validate_rejects_corrupt_states() {
-    // Desynced live_count
+    // desynced live_count
     let bad_count = RawSlotPool {
         slots: vec![RawSlot {
             generation: 1,
@@ -320,7 +309,7 @@ fn ids_slot_pool_validate_rejects_corrupt_states() {
         bincode::deserialize(&bincode::serialize(&bad_count).unwrap()).unwrap();
     assert!(matches!(pool.validate(), Err(PoolError::InvalidState(_))));
 
-    // Out-of-bounds free_list entry
+    // oob free_list entry
     let oob_free = RawSlotPool::<u32> {
         slots: vec![RawSlot {
             generation: 1,
@@ -333,7 +322,7 @@ fn ids_slot_pool_validate_rejects_corrupt_states() {
         bincode::deserialize(&bincode::serialize(&oob_free).unwrap()).unwrap();
     assert!(matches!(pool.validate(), Err(PoolError::InvalidState(_))));
 
-    // Duplicate free_list entry
+    // duplicate free_list entry
     let dup_free = RawSlotPool::<u32> {
         slots: vec![RawSlot {
             generation: 1,
@@ -346,7 +335,7 @@ fn ids_slot_pool_validate_rejects_corrupt_states() {
         bincode::deserialize(&bincode::serialize(&dup_free).unwrap()).unwrap();
     assert!(matches!(pool.validate(), Err(PoolError::InvalidState(_))));
 
-    // Zero generation slot
+    // zero gen slot
     let zero_gen = RawSlotPool {
         slots: vec![RawSlot {
             generation: 0,
@@ -360,10 +349,6 @@ fn ids_slot_pool_validate_rejects_corrupt_states() {
     assert!(matches!(pool.validate(), Err(PoolError::InvalidState(_))));
 }
 
-// ============================================================================
-// math
-// ============================================================================
-
 #[test]
 fn math_sanitize_f32_canonicalizes_inputs_and_fallback() {
     assert_eq!(math::sanitize_f32(3.5, 1.0), 3.5);
@@ -374,7 +359,7 @@ fn math_sanitize_f32_canonicalizes_inputs_and_fallback() {
     assert_eq!(math::sanitize_f32(f32::INFINITY, 2.5), 2.5);
     assert_eq!(math::sanitize_f32(f32::NEG_INFINITY, 2.5), 2.5);
 
-    // Unsanitized fallback must canonicalize to +0.0.
+    // bad fallback must still become +0.0
     for bad_fb in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.0] {
         let out = math::sanitize_f32(f32::NAN, bad_fb);
         assert_finite_not_neg_zero(out, "sanitize bad fallback");
@@ -388,15 +373,15 @@ fn math_clamp_finite_edges() {
     assert_eq!(math::clamp_finite(-2.0, 0.0, 10.0), 0.0);
     assert_eq!(math::clamp_finite(12.0, 0.0, 10.0), 10.0);
 
-    // NaN or non-finite x returns sanitized lo.
+    // non-finite x returns sanitized lo
     assert_eq!(math::clamp_finite(f32::NAN, 1.5, 9.0), 1.5);
     assert_eq!(math::clamp_finite(f32::INFINITY, 1.5, 9.0), 1.5);
     assert_eq!(math::clamp_finite(f32::NEG_INFINITY, 1.5, 9.0), 1.5);
 
-    // Inverted bounds (lo > hi) returns sanitized lo.
+    // inverted bounds return sanitized lo
     assert_eq!(math::clamp_finite(5.0, 10.0, 2.0), 10.0);
 
-    // Non-finite bounds are sanitized without returning NaN/Inf/-0.0.
+    // non-finite bounds are sanitized
     assert_finite_not_neg_zero(
         math::clamp_finite(5.0, f32::NAN, 10.0),
         "clamp NaN lo",
@@ -466,7 +451,6 @@ fn math_total_functions_special_values_and_no_neg_zero() {
 
 #[test]
 fn math_checked_variants_domain_enforcement() {
-    // checked_lnf
     assert_eq!(math::checked_lnf(0.0), None);
     assert_eq!(math::checked_lnf(-0.0), None);
     assert_eq!(math::checked_lnf(-1.0), None);
@@ -475,7 +459,6 @@ fn math_checked_variants_domain_enforcement() {
     assert_eq!(math::checked_lnf(1.0), Some(0.0));
     assert_finite_not_neg_zero(math::checked_lnf(1.0).unwrap(), "checked_lnf(1.0)");
 
-    // checked_ln_1pf
     assert_eq!(math::checked_ln_1pf(-1.0), None);
     assert_eq!(math::checked_ln_1pf(-2.0), None);
     assert_eq!(math::checked_ln_1pf(f32::NAN), None);
@@ -483,7 +466,6 @@ fn math_checked_variants_domain_enforcement() {
     assert_eq!(math::checked_ln_1pf(0.0), Some(0.0));
     assert_finite_not_neg_zero(math::checked_ln_1pf(0.0).unwrap(), "checked_ln_1pf(0.0)");
 
-    // checked_sqrtf
     assert_eq!(math::checked_sqrtf(-0.001), None);
     assert_eq!(math::checked_sqrtf(f32::NAN), None);
     assert_eq!(math::checked_sqrtf(f32::INFINITY), None);
@@ -492,18 +474,13 @@ fn math_checked_variants_domain_enforcement() {
     assert_finite_not_neg_zero(math::checked_sqrtf(-0.0).unwrap(), "checked_sqrtf(-0.0)");
     assert_eq!(math::checked_sqrtf(9.0), Some(3.0));
 
-    // checked_powf
     assert_eq!(math::checked_powf(f32::NAN, 2.0), None);
     assert_eq!(math::checked_powf(2.0, f32::NAN), None);
     assert_eq!(math::checked_powf(f32::INFINITY, 2.0), None);
     assert_eq!(math::checked_powf(2.0, f32::INFINITY), None);
-    assert_eq!(math::checked_powf(1e30, 10.0), None); // overflow to Inf
+    assert_eq!(math::checked_powf(1e30, 10.0), None); // overflow to inf
     assert_eq!(math::checked_powf(2.0, 3.0), Some(8.0));
 }
-
-// ============================================================================
-// rng
-// ============================================================================
 
 #[derive(Serialize, Deserialize)]
 struct RawDetRng {
@@ -521,7 +498,7 @@ fn rng_determinism_and_domain_separation() {
     let seq_b: Vec<u64> = (0..16).map(|_| b.next_u64()).collect();
     assert_eq!(seq_a, seq_b);
 
-    // 1-bit flip in seed, tick, or domain must diverge.
+    // 1-bit flip in seed/tick/domain must diverge
     let mut flip_seed = DetRng::new(0xDEAD_BEEF ^ 1, 100, 1);
     let mut flip_tick = DetRng::new(0xDEAD_BEEF, 100 ^ 1, 1);
     let mut flip_dom = DetRng::new(0xDEAD_BEEF, 100, 1 ^ 1);
@@ -537,7 +514,7 @@ fn rng_determinism_and_domain_separation() {
 
 #[test]
 fn rng_fork_vs_derive_child() {
-    // derive_child must not mutate parent and must be order-independent.
+    // derive_child leaves parent alone and is order-independent
     let parent = DetRng::new(42, 7, 99);
     let parent_snapshot = parent.clone();
 
@@ -552,7 +529,7 @@ fn rng_fork_vs_derive_child() {
     assert_eq!(c1_first.next_u64(), c1_second.next_u64());
     assert_eq!(c2_first.next_u64(), c2_second.next_u64());
 
-    // fork advances self and produces distinct children on repeated calls.
+    // fork advances self and gives distinct children
     let mut forker = DetRng::new(42, 7, 99);
     let mut f1 = forker.fork(1);
     let mut f2 = forker.fork(1);
@@ -615,10 +592,6 @@ fn rng_stateless_hash_helpers() {
         assert!(qp < 8, "quick_unit_and_param p out of 0..8: {qp}");
     }
 }
-
-// ============================================================================
-// config
-// ============================================================================
 
 #[test]
 fn config_defaults_validate() {
@@ -713,10 +686,6 @@ fn config_profile_rejects_zero_grid_dimensions() {
     );
 }
 
-// ============================================================================
-// snapshot
-// ============================================================================
-
 #[test]
 fn snapshot_constants_and_stream_roundtrip() {
     assert_eq!(SNAPSHOT_MAGIC, *b"AUTON001");
@@ -752,14 +721,13 @@ fn snapshot_rejects_wrong_magic_and_schema_version() {
     let mut buf = Vec::new();
     encode_snapshot(&mut buf, &state, 1).unwrap();
 
-    // Wrong magic
     let mut bad_magic = buf.clone();
     bad_magic[0] ^= 0xFF;
     let res: Result<TestState, SnapshotError> =
         decode_snapshot(Cursor::new(bad_magic), SnapshotLimits::default());
     assert!(matches!(res, Err(SnapshotError::InvalidMagic { .. })));
 
-    // Wrong schema version (including legacy v1)
+    // reject wrong schema versions including legacy v1
     for ver in [0u32, 1, 3, u32::MAX] {
         let mut bad_ver = buf.clone();
         bad_ver[8..12].copy_from_slice(&ver.to_le_bytes());
@@ -781,7 +749,7 @@ fn snapshot_rejects_corrupted_payload_size_limit_and_trailing_bytes() {
     let mut buf = Vec::new();
     encode_snapshot(&mut buf, &state, 1).unwrap();
 
-    // Flip a bit in the compressed payload (after 44-byte header).
+    // flip a bit in compressed payload (after 44-byte header)
     let mut flipped = buf.clone();
     let last = flipped.len() - 1;
     flipped[last] ^= 0x01;
@@ -795,7 +763,6 @@ fn snapshot_rejects_corrupted_payload_size_limit_and_trailing_bytes() {
         "expected ChecksumMismatch or Io for flipped payload, got {res:?}"
     );
 
-    // PayloadTooLarge via SnapshotLimits.
     let res: Result<TestState, SnapshotError> = decode_snapshot(
         Cursor::new(&buf),
         SnapshotLimits {
@@ -807,7 +774,7 @@ fn snapshot_rejects_corrupted_payload_size_limit_and_trailing_bytes() {
         Err(SnapshotError::PayloadTooLarge { limit: 4 })
     ));
 
-    // TrailingBytes: craft valid frame with extra trailing byte after bincode payload.
+    // valid frame with an extra byte appended to the bincode payload
     let mut raw_payload = bincode::serialize(&state).unwrap();
     raw_payload.push(0xAA);
     let digest = blake3::hash(&raw_payload);
@@ -858,6 +825,5 @@ fn snapshot_atomic_save_and_load_with_limits() {
         Err(SnapshotError::PayloadTooLarge { limit: 2 })
     ));
 
-    // Explicit cleanup before guard drop (guard also cleans up on panic).
     std::fs::remove_file(&path).unwrap();
 }

@@ -47,7 +47,6 @@ pub enum SignalChannel {
     ElectroMagnetic = 4,
 }
 
-/// 64-byte immutable agent genome.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Genome64(#[serde(with = "serde_genome64")] pub [u8; 64]);
@@ -122,7 +121,7 @@ impl Genome64 {
             let pick = rng.gen_range_u32(2).map_err(SocialError::Rng)?;
             child[i] = if pick == 0 { a.0[i] } else { b.0[i] };
         }
-        // Small deterministic point mutation (excluding mating-type byte 2 to preserve inheritance).
+        // skip byte 2 so mating-type inheritance stays intact
         let mut_idx = rng.gen_range_u32(64).map_err(SocialError::Rng)? as usize;
         if mut_idx != 2 {
             let delta = (rng.gen_range_u32(9).map_err(SocialError::Rng)? as i32) - 4;
@@ -274,7 +273,6 @@ impl Genome64 {
     }
 }
 
-/// Cached decoded traits derived from immutable `Genome64`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CachedPhenotype {
     pub basal_kcal: f32,
@@ -342,7 +340,7 @@ impl CachedPhenotype {
     }
 }
 
-/// 20-byte quantized peer associative model arranged in 4-way hash sets.
+/// 20-byte quantized peer model in 4-way hash sets
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct TomModel {

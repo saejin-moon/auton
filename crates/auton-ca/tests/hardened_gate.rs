@@ -1,14 +1,4 @@
-//! Stage 3B Blind Test-Hardening Gate for `auton-ca`.
-//!
-//! Targeted regression tests covering surviving mutation gaps:
-//! - M4  (`element`):  anaerobic `step_biochemistry` reduces oxidation
-//! - M5  (`geometry`): brittle fracture vs ductile plastic bend in `apply_kinematic_force`
-//! - M10 (`assembly`): Carnot efficiency bound in `step_si` steam work
-//! - M11 (`assembly`): flexible tether overload snap threshold (> 5,000 N)
-//! - M12 (`grid`):     `BaseTileStrata::river_f16` subnormal decoding
-//! - M14 (`grid`):     thermal sterilization of pathogen load above 65 C
-//! - M15 (`hpa`):      east-west border cliff exceeding `max_border_step_m`
-//! - M16 (`hpa`):      inverted `PassabilitySpec` elevation bounds rejected
+//! targeted mutation-gap regression tests for auton-ca
 
 use auton_ca::assembly::{
     AssemblyEnv, AssemblyNode, JointKind, StructuralAssembly,
@@ -23,7 +13,7 @@ fn make_assembly_id(idx: u32) -> AssemblyId {
     AssemblyId::try_new(idx, 1).expect("valid assembly id")
 }
 
-/// M4: Anaerobic `step_biochemistry` must strictly reduce oxidation.
+/// m4: anaerobic step_biochemistry reduces oxidation
 #[test]
 fn m4_anaerobic_biochemistry_reduces_oxidation() {
     let initial_ox = 0.6_f32;
@@ -44,10 +34,10 @@ fn m4_anaerobic_biochemistry_reduces_oxidation() {
     );
 }
 
-/// M5: Brittle materials fracture chips under hard impact; ductile metals bend without chipping.
+/// m5: brittle materials chip under hard impact; ductile metals bend
 #[test]
 fn m5_kinematic_force_brittle_chips_vs_ductile_bends() {
-    // Brittle target: covalent flint-like stone (Si + O)
+    // brittle covalent silica (si + o)
     let mut brittle_comp = MatterComp::from_pairs(
         &[(Element::Si, 46.7), (Element::O, 53.3)],
         0.5,
@@ -71,7 +61,7 @@ fn m5_kinematic_force_brittle_chips_vs_ductile_bends() {
     );
     assert!(brittle_out.chipped_matter.is_some());
 
-    // Ductile target: pure metallic copper
+    // ductile pure copper
     let mut ductile_comp = MatterComp::from_pairs(
         &[(Element::Cu, 100.0)],
         0.0,
@@ -96,7 +86,7 @@ fn m5_kinematic_force_brittle_chips_vs_ductile_bends() {
     assert!(ductile_out.chipped_matter.is_none());
 }
 
-/// M10: Carnot efficiency bounds steam work so cooler boilers produce strictly less torque than hotter ones.
+/// m10: carnot efficiency bounds steam torque
 #[test]
 fn m10_step_si_carnot_efficiency_scales_with_boiler_temp() {
     let make_steam_assembly = |boiler_temp_k: f32| {
@@ -168,8 +158,7 @@ fn m10_step_si_carnot_efficiency_scales_with_boiler_temp() {
         "expected positive steam torque above ambient, got {}",
         cold_rep.thermal_torque_n_m
     );
-    // Verify torque scales super-linearly with boiler pressure due to Carnot efficiency
-    // (1 - amb_t / t_boiler: 0.634 / 0.267 ≈ 2.37x; sign flip clamps both to 0.85 -> 1.0x).
+    // torque scales super-linearly with pressure from carnot factor (sign flip clamps both to 0.85 -> 1.0x)
     let torque_ratio = hot_rep.thermal_torque_n_m / cold_rep.thermal_torque_n_m;
     let pressure_ratio = hot_rep.cavity_pressure_pa / cold_rep.cavity_pressure_pa;
     assert!(
@@ -178,7 +167,7 @@ fn m10_step_si_carnot_efficiency_scales_with_boiler_temp() {
     );
 }
 
-/// M11: A flexible tether strained past 5,000 N must snap.
+/// m11: flexible tether snaps above 5000 n
 #[test]
 fn m11_step_si_flexible_tether_snaps_above_5000_n() {
     let mut asm = StructuralAssembly::new(make_assembly_id(2), 0.0, 0.0, 10.0);
@@ -192,7 +181,7 @@ fn m11_step_si_flexible_tether_snaps_above_5000_n() {
     };
     let a = asm.try_add_node(node_a).expect("add node a");
     let b = asm.try_add_node(node_b).expect("add node b");
-    // Stiffness 20,000 N/m * 0.5 m stretch = 10,000 N (> 5,000 N, < 500,000 N).
+    // 20,000 n/m * 0.5 m = 10,000 n (> 5,000 n snap threshold)
     asm.try_bind(a, b, JointKind::FlexibleTether, 1.0, 20_000.0)
         .expect("bind tether");
     asm.rebuild_topology_cache();
@@ -216,7 +205,7 @@ fn m11_step_si_flexible_tether_snaps_above_5000_n() {
     );
 }
 
-/// M12: Subnormal IEEE-754 `f16` river discharge bit patterns decode to finite positive values.
+/// m12: subnormal f16 river discharge decodes to finite positive values
 #[test]
 fn m12_base_tile_strata_river_f16_subnormal_decoding() {
     let min_sub = BaseTileStrata {
@@ -236,7 +225,7 @@ fn m12_base_tile_strata_river_f16_subnormal_decoding() {
     assert!((d_max - (1023.0 / 16_777_216.0)).abs() < 1e-10);
 }
 
-/// M14: Hourly physics thermally sterilizes pathogen load on hot tiles (> 65 C) vs cool tiles (20 C).
+/// m14: hourly physics sterilizes pathogen load above 65 c
 #[test]
 fn m14_step_active_physics_sterilizes_hot_pathogens() {
     let make_grid = |temp_c: f32| {
@@ -286,7 +275,7 @@ fn m14_step_active_physics_sterilizes_hot_pathogens() {
     );
 }
 
-/// M15: East-west cliff exceeding `max_border_step_m` must block the east border portal.
+/// m15: east-west cliff above max_border_step_m blocks border portal
 #[test]
 fn m15_hpa_east_cliff_blocks_border_portal() {
     let mut grid = DirtySparseGrid::try_new(64, 32).expect("valid 64x32 grid");
@@ -317,7 +306,7 @@ fn m15_hpa_east_cliff_blocks_border_portal() {
     );
 }
 
-/// M16: `PassabilitySpec` with inverted elevation bounds (`min_elev_m > max_elev_m`) is rejected.
+/// m16: inverted elevation bounds rejected
 #[test]
 fn m16_hpa_rejects_inverted_elevation_bounds() {
     let grid = DirtySparseGrid::try_new(32, 32).expect("valid 32x32 grid");

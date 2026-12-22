@@ -1,7 +1,4 @@
-//! Stage 1B Blind Property-Based Testing gate for `auton-worldgen`.
-//!
-//! Encodes public contract invariants from `specs/auton-worldgen/SPEC.md`
-//! without reading implementation internals or legacy reference code.
+//! property-based tests for `auton-worldgen`
 
 use auton_ca::CHUNK_DIM;
 use auton_worldgen::{

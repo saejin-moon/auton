@@ -2,7 +2,7 @@ use crate::element::{BondPhase, ELEMENT_COUNT, MatterComp};
 use auton_core::math::{cbrtf, clamp_finite, expf, sinf};
 use serde::{Deserialize, Serialize};
 
-/// Universal continuous shape descriptors (zero pre-named tool/vehicle enums).
+/// continuous shape descriptors without named tool/vehicle enums
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PhysicalGeometry {
     pub volume_m3: f32,
@@ -87,7 +87,6 @@ impl PhysicalGeometry {
     }
 }
 
-/// Result of a pure kinematic contact force between a tool/body and a target body.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct KinematicDeformOutcome {
     pub deformed: bool,
@@ -97,7 +96,7 @@ pub struct KinematicDeformOutcome {
     pub spark_temp_k: f32,
 }
 
-/// Mode-free kinematic contact mechanics conserving mass on brittle fracture.
+/// kinematic contact mechanics; conserves mass on brittle fracture
 pub fn apply_kinematic_force(
     target_comp: &mut MatterComp,
     target_geom: &mut PhysicalGeometry,
@@ -128,16 +127,16 @@ pub fn apply_kinematic_force(
 
     let props = target_comp.derive_props(t_k);
     let m_eff = props.mass_kg.max(1e-4);
-    // Work-bounded kinetic energy: KE = J^2 / (2 * m_eff)
+    // work-bounded kinetic energy: j^2 / (2 * m_eff)
     let ke_j = clamp_finite((imp * imp) / (2.0 * m_eff), 0.0, 1e7);
     let friction_heat = clamp_finite(ke_j * (0.15 + 0.65 * tang), 0.0, ke_j);
     out.heat_generated_j = friction_heat;
 
-    // Hertzian contact duration: ~1 ms brittle to ~10 ms ductile
+    // hertzian contact duration: ~1 ms brittle to ~10 ms ductile
     let contact_dt = 0.001 + 0.009 * clamp_finite(props.ductility, 0.0, 1.0);
     let stress_pa = (imp / contact_dt) / area;
 
-    // Asperity spark flash temperature on hard glancing strikes
+    // asperity spark flash temperature on hard glancing strikes
     let hardness_min = th.min(props.hardness);
     let flash_k = if hardness_min >= 4.0 && tang >= 0.25 {
         clamp_finite((friction_heat * 18.0) / (area.sqrt() * 100.0).max(1.0) * (hardness_min / 6.0), 0.0, 3000.0)
@@ -203,7 +202,6 @@ pub fn apply_kinematic_force(
         }
     }
 
-    // Ensure geometry stays sanitized
     target_geom.volume_m3 = clamp_finite(target_geom.volume_m3, 0.0, 1e6);
     target_geom.eccentricity = clamp_finite(target_geom.eccentricity, 0.0, 1.0);
     target_geom.curvature = clamp_finite(target_geom.curvature, 0.0, 1.0);
@@ -216,7 +214,7 @@ pub fn apply_kinematic_force(
     out
 }
 
-/// Exact 16-byte neutral surface mark decaying inversely with substrate hardness and moisture.
+/// 16-byte surface mark; decays inversely with substrate hardness^3 and moisture
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhysicalMark {
     pub motif_bits: u64,

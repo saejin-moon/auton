@@ -1,4 +1,4 @@
-//! Shared public DTOs, errors, constants, and facade wrapper types for `auton-sim`.
+//! public types, errors, constants, and facade wrappers for auton-sim
 
 use crate::archive::{
     ArchiveMetaExt, AsyncArchiveWriterInner, IframeStateInner, WorldArchiveInner,
@@ -16,43 +16,34 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Spatial chunks grouped per content-addressed archive shard.
 pub const CHUNKS_PER_SHARD: usize = 64;
 
-/// Default interval (in simulation years) between full Zstd I-frame shard snapshots.
+/// sim years between full zstd i-frame snapshots
 pub const DEFAULT_IFRAME_INTERVAL: u32 = 10;
 
-/// Clean-slate archive schema version (no legacy `v1` decoder).
+/// v2 schema only (no v1 decoder)
 pub const ARCHIVE_SCHEMA_VERSION: u32 = 2;
 
-/// Maximum ground items stored per chunk before mass-conserving merge.
+/// cap before mass-conserving merge
 pub const MAX_CHUNK_ITEMS: usize = 64;
 
-/// Maximum live structural assemblies across a world.
 pub const MAX_WORLD_ASSEMBLIES: usize = 2048;
 
-/// Maximum reach in meters for assembly interaction.
 pub const ASSEMBLY_REACH_M: f32 = 8.5;
 
-/// Hard upper bound on buffered provenance spill records.
 pub const MAX_PENDING_SPILL: usize = 65_536;
 
-/// Shortest adaptive decision wakeup stride (ticks).
 pub const MIN_DECISION_STRIDE: u64 = 6;
 
-/// Low-reserve idle adaptive decision wakeup stride (ticks).
 pub const MID_DECISION_STRIDE: u64 = 12;
 
-/// Healthy idle adaptive decision wakeup stride (ticks).
 pub const CALM_DECISION_STRIDE: u64 = 24;
 
-/// Longest isolated calm adaptive decision wakeup stride (ticks).
 pub const MAX_DECISION_STRIDE: u64 = 72;
 
-/// Manhattan tile radius triggering peer wakeup on encounter (`t + 1`).
+/// manhattan radius that triggers peer wakeup on t + 1
 pub const ENCOUNTER_INTERRUPT_DIST: u16 = 8;
 
-/// Typed simulation errors replacing panics and untyped strings.
 #[derive(Debug)]
 pub enum SimError {
     InvalidGridDimensions { width: u32, height: u32 },
@@ -86,7 +77,6 @@ impl core::fmt::Display for SimError {
 
 impl std::error::Error for SimError {}
 
-/// Typed archive encoding, integrity, schema, and SQLite errors.
 #[derive(Debug)]
 pub enum ArchiveError {
     InvalidMagic,
@@ -146,7 +136,6 @@ impl core::fmt::Display for ArchiveError {
 
 impl std::error::Error for ArchiveError {}
 
-/// Typed provenance ring buffer and chronicle database errors.
 #[derive(Debug)]
 pub enum ProvenanceError {
     EdgeIdOverflow,
@@ -164,7 +153,6 @@ impl core::fmt::Display for ProvenanceError {
 
 impl std::error::Error for ProvenanceError {}
 
-/// Execution backend selection decoupled from `auton-gpu` concrete internals.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExecutionBackend {
     #[default]
@@ -173,7 +161,6 @@ pub enum ExecutionBackend {
     Gpu,
 }
 
-/// Bounds enforced when decoding compressed archive blobs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArchiveLimits {
     pub max_decompressed_bytes: usize,
@@ -187,7 +174,6 @@ impl Default for ArchiveLimits {
     }
 }
 
-/// Per-phase timing and dispatch telemetry accumulated during profiled stepping.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepProfile {
     pub ticks: u64,
@@ -202,7 +188,6 @@ pub struct StepProfile {
     pub seq_color_calls: u64,
 }
 
-/// Annual extreme telemetry with spatial coordinates and optional assembly source.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct YearlyPeakTelemetry {
     pub max_temp_c: f32,
@@ -221,7 +206,6 @@ pub struct YearlyPeakTelemetry {
     pub max_altitude_asm_id: Option<u64>,
 }
 
-/// Per-year aggregate simulation telemetry persisted in `yearly_summaries`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct YearlySummary {
     pub year: u32,
@@ -255,7 +239,6 @@ pub struct YearlySummary {
     pub mean_fear: f32,
 }
 
-/// End-of-sweep summary metrics including full and config-excluded canonical hashes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldMetrics {
     pub start_population: usize,
@@ -295,7 +278,6 @@ pub struct WorldMetrics {
     pub state_hash_no_cfg_hex: String,
 }
 
-/// Opaque ground item handle contract (domain fields finalized with `auton-ca`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldItem {
     pub id: GenId<ItemMarker>,
@@ -306,13 +288,12 @@ pub struct WorldItem {
     pub payload: Vec<u8>,
 }
 
-/// Opaque per-chunk disjoint organism and ground-item population container.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChunkPopulation {
     _inner: ChunkState,
 }
 
-/// Seed-stripped dynamic world keyframe omitting deterministic static base terrain & portals.
+/// omits deterministic static base terrain and portals
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DynamicWorldKeyframe {
     pub config: ProfileConfig,
@@ -322,7 +303,6 @@ pub struct DynamicWorldKeyframe {
     pub payload: Vec<u8>,
 }
 
-/// Climate parameters persisted in `world_meta`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ArchiveClimateMeta {
     pub warm_edge_temp_c: f32,
@@ -331,7 +311,6 @@ pub struct ArchiveClimateMeta {
     pub axial_tilt_deg: f32,
 }
 
-/// Archive metadata row stored in `world_meta`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArchiveMeta {
     pub schema_version: u32,
@@ -351,7 +330,6 @@ impl ArchiveMeta {
     }
 }
 
-/// Global simulation state header stored once per archived year.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SnapshotHeader {
     pub config: ProfileConfig,
@@ -363,7 +341,7 @@ pub struct SnapshotHeader {
     pub payload: Vec<u8>,
 }
 
-/// 64-chunk spatial shard decoded lazily without hydrating the whole world.
+/// 64-chunk shard loaded lazily without hydrating the whole world
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShardData {
     pub shard_id: u32,
@@ -371,7 +349,6 @@ pub struct ShardData {
     pub payload: Vec<u8>,
 }
 
-/// Encoded shard record ready for content-addressed insertion into `shard_blobs`.
 #[derive(Debug, Clone)]
 pub struct EncodedShard {
     pub shard_id: u32,
@@ -382,14 +359,13 @@ pub struct EncodedShard {
     pub zstd_blob: Vec<u8>,
 }
 
-/// Complete encoded payload for one archived simulation year.
 #[derive(Debug, Clone)]
 pub struct ShardedYearPayload {
     pub header_blob: Vec<u8>,
     pub shards: Vec<EncodedShard>,
 }
 
-/// Retains latest I-frame raw shard bytes for Zstd dictionary P-frame encoding and BLAKE3 dedup.
+/// keeps latest i-frame raw shard bytes for zstd dict p-frames and blake3 dedup
 #[derive(Debug, Clone)]
 pub struct IframeState {
     pub interval: u32,
@@ -412,7 +388,6 @@ impl IframeState {
     }
 }
 
-/// One causal provenance edge recorded by the simulation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProvenanceEdge {
     pub tick: u64,
@@ -422,7 +397,6 @@ pub struct ProvenanceEdge {
     pub cause_edge_id: u64,
 }
 
-/// Standalone bundled SQLite cold chronicle archive for provenance edges.
 pub struct ChronicleDb {
     inner: ChronicleDbInner,
 }
@@ -443,7 +417,7 @@ impl ChronicleDb {
     }
 }
 
-/// Bounded in-RAM causal ring buffer spilling oldest edges to `ChronicleDb` when enabled.
+/// bounded ring buffer; spills evicted edges to chronicle db when attached
 pub struct ProvenanceRing {
     pub(crate) inner: ProvenanceRingInner,
 }
@@ -494,7 +468,6 @@ impl ProvenanceRing {
     }
 }
 
-/// Single-file SQLite WAL world archive with 64-chunk sharding, Zstd dict P-frames, and checkpoints.
 pub struct WorldArchive {
     inner: WorldArchiveInner,
 }
@@ -620,7 +593,7 @@ impl WorldArchive {
     }
 }
 
-/// Bounded `sync_channel(2)` writer offloading SQLite commits from the simulation loop.
+/// bounded sync_channel(2) writer keeping sqlite commits off the sim loop
 pub struct AsyncArchiveWriter {
     inner: AsyncArchiveWriterInner,
 }
@@ -656,12 +629,11 @@ impl AsyncArchiveWriter {
     }
 }
 
-/// Encode a `DynamicWorldKeyframe` with magic header, BLAKE3 checksum, and Zstd compression.
 pub fn encode_keyframe_zst(kf: &DynamicWorldKeyframe, level: i32) -> Result<Vec<u8>, ArchiveError> {
     encode_keyframe_zst_inner(kf, level)
 }
 
-/// Decode a framed Zstd keyframe verifying magic, schema/checksum, limits, and trailing bytes.
+/// verifies magic, schema version, blake3 checksum, size limits, and trailing bytes
 pub fn decode_keyframe_zst(
     bytes: &[u8],
     limits: ArchiveLimits,
@@ -669,7 +641,6 @@ pub fn decode_keyframe_zst(
     decode_keyframe_zst_inner(bytes, limits)
 }
 
-/// Encode one simulation year into header + content-addressed Zstd dict shards.
 pub fn encode_sharded_year(
     sim: &WorldSim,
     year: u32,
@@ -679,7 +650,6 @@ pub fn encode_sharded_year(
     encode_sharded_year_inner(&sim.inner, year, &mut iframe.inner, level)
 }
 
-/// Deterministic two-phase barrier world simulation engine.
 pub struct WorldSim {
     inner: WorldSimInner,
 }
@@ -776,7 +746,6 @@ impl WorldSim {
     }
 }
 
-/// Options controlling sharded archival, mid-year checkpointing, resume, and backend choice.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SweepArchiveOpts {
     pub checkpoint_every_ticks: u64,
@@ -785,7 +754,6 @@ pub struct SweepArchiveOpts {
     pub backend: ExecutionBackend,
 }
 
-/// Run a multi-year sweep without archive persistence.
 pub fn run_sweep(
     config: ProfileConfig,
     years: u32,
@@ -803,7 +771,7 @@ pub fn run_sweep(
     )
 }
 
-/// Run a multi-year sweep invoking `on_year` after year 0 and each completed year.
+/// calls on_year after year 0 and each completed year
 pub fn run_sweep_with_observer<F>(
     config: ProfileConfig,
     years: u32,
@@ -844,7 +812,6 @@ where
     )
 }
 
-/// Run a multi-year sweep with explicit execution backend selection and optional chronicle DB path.
 pub fn run_sweep_with_observer_backend<F>(
     config: ProfileConfig,
     years: u32,
@@ -887,7 +854,6 @@ where
     )
 }
 
-/// Run a multi-year sweep persisting sharded Zstd-dict SQLite archive output.
 pub fn run_sweep_to_archive<F>(
     config: ProfileConfig,
     years: u32,
@@ -910,7 +876,6 @@ where
     )
 }
 
-/// Run a multi-year sweep with explicit checkpointing, resume, I-frame interval, and backend options.
 pub fn run_sweep_to_archive_opts<F>(
     config: ProfileConfig,
     years: u32,
@@ -934,7 +899,6 @@ where
     )
 }
 
-/// Outcome of a single soundness invariant check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SoundnessCheck {
     pub name: &'static str,
@@ -942,14 +906,12 @@ pub struct SoundnessCheck {
     pub detail: String,
 }
 
-/// Aggregate result of the per-mechanic soundness suite.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SoundnessReport {
     pub checks: Vec<SoundnessCheck>,
     pub all_passed: bool,
 }
 
-/// Execute determinism, finiteness, all-10-ablation causality, and slot-reuse checks.
 pub fn run_soundness_suite(size: u32, agents: usize) -> Result<SoundnessReport, SimError> {
     run_soundness_suite_inner(size, agents)
 }

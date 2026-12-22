@@ -1,11 +1,9 @@
-// Crisp Bold 7x11 (8x12 cell) + Compact Bold 6x7 (7x8 cell) Pixel Bitmap Font Engine.
-// Authentic 1993 Sim-Workstation / Win95 Bold / Chicago proportions: 2px-wide vertical stems,
-// true lowercase descenders, 100% pixel-exact integer rendering, zero external fonts or CDNs.
+// bold 7x11 (8x12 cell) + compact 6x7 (7x8 cell) bitmap font engine
+// integer pixel rendering, 2px vertical stems, zero external fonts
 (function () {
   "use strict";
 
-  // Primary Bold 7x11 glyphs (rows 0..8 = cap/baseline, rows 9..10 = descenders; 7 cols wide).
-  // Every vertical stem is 2px wide for unmistakable bold 1990s legibility on 1080p/1440p screens.
+  // bold 7x11 glyphs (rows 0..8 cap/baseline, 9..10 descenders)
   const BOLD_11 = {
     " ": [
       ".......",
@@ -1361,7 +1359,7 @@
     ],
   };
 
-  // Compact Bold 6x7 glyphs (widened 5x7 -> 6px bold stems) for tight axis ticks & dense badges
+  // compact 6x7 glyphs for tight axis ticks and badges
   const COMPACT_5 = {
     " ": [0,0,0,0,0,0,0], "!": [4,4,4,4,4,0,4], "\"": [10,10,0,0,0,0,0], "#": [10,31,10,10,31,10,0],
     "$": [4,15,20,14,5,30,4], "%": [25,25,2,4,8,19,19], "&": [12,18,20,8,21,18,13], "'": [4,4,8,0,0,0,0],
@@ -1398,13 +1396,13 @@
   const ATLAS_BOLD = new Map();
   const ATLAS_SMALL = new Map();
 
-  // Primary bold metrics: 7x11 glyph in 8x12 cell (cap height = 9px, bold 2px stems, line height = 14px)
+  // primary metrics: 7x11 glyph in 8x12 cell, line height 14px
   const CELL_W = 8;
   const CELL_H = 12;
   const GLYPH_W = 7;
   const GLYPH_H = 11;
 
-  // Compact bold metrics: 6x7 glyph in 7x8 cell (bold 2px stems)
+  // compact metrics: 6x7 glyph in 7x8 cell
   const SMALL_W = 7;
   const SMALL_H = 8;
 

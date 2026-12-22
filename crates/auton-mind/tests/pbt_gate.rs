@@ -1,4 +1,4 @@
-//! Stage 1B blind property-based test gate for `auton-mind`.
+//! property-based tests for auton-mind
 
 use auton_core::rng::DetRng;
 use auton_core::snapshot::{SnapshotLimits, decode_snapshot, encode_snapshot};
@@ -41,10 +41,6 @@ fn roundtrip_serde<T: Serialize + DeserializeOwned>(val: &T) -> T {
     encode_snapshot(&mut buf, val, 1).expect("encode_snapshot should succeed");
     decode_snapshot(&buf[..], SnapshotLimits::default()).expect("decode_snapshot should succeed")
 }
-
-// -----------------------------------------------------------------------------
-// Strategies
-// -----------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
 enum SlabOp {
@@ -173,10 +169,6 @@ fn arb_fm_geom() -> impl Strategy<Value = usize> {
     prop_oneof![Just(16usize), Just(64usize), Just(256usize), Just(512usize)]
 }
 
-// -----------------------------------------------------------------------------
-// 1. slab
-// -----------------------------------------------------------------------------
-
 proptest! {
     #[test]
     fn slab_handle_rejects_invalid_and_null_reservation(tier in 0u8..=10u8, idx in any::<u32>()) {
@@ -250,7 +242,7 @@ proptest! {
                 }
             }
 
-            // No aliasing between live handles and exact marker preservation
+            // no aliasing between live handles and exact marker preservation
             for i in 0..model.len() {
                 let (hi, ti, mi) = model[i];
                 prop_assert_eq!(hi.tier(), Some(ti));
@@ -264,17 +256,12 @@ proptest! {
             pool.validate().expect("pool.validate() must pass after every valid op");
         }
 
-        // Drain remaining live handles and validate empty pool
         for (h, _, _) in model {
             pool.free(h).expect("final free should succeed");
         }
         pool.validate().expect("pool.validate() must pass when empty");
     }
 }
-
-// -----------------------------------------------------------------------------
-// 2. arena
-// -----------------------------------------------------------------------------
 
 proptest! {
     #[test]
@@ -327,7 +314,6 @@ proptest! {
         prop_assert!((-300.0..=300.0).contains(&got_t));
         prop_assert!((got_t - exp_t).abs() <= temp_eps, "got={got_t} expected={exp_t}");
 
-        // Non-finite inputs must stay finite
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             s.set_hydration(bad);
             s.set_core_temp_c(bad);
@@ -357,10 +343,6 @@ proptest! {
         }
     }
 }
-
-// -----------------------------------------------------------------------------
-// 3. belief
-// -----------------------------------------------------------------------------
 
 proptest! {
     #[test]
@@ -397,10 +379,6 @@ proptest! {
         prop_assert_eq!(sal_neg, Some((ChunkTile { x: 3, y: 4 }, -300)));
     }
 }
-
-// -----------------------------------------------------------------------------
-// 4. empowerment
-// -----------------------------------------------------------------------------
 
 proptest! {
     #[test]
@@ -494,10 +472,6 @@ proptest! {
     }
 }
 
-// -----------------------------------------------------------------------------
-// 5. grammar
-// -----------------------------------------------------------------------------
-
 proptest! {
     #[test]
     fn grammar_expr_node_serde_roundtrip(node in arb_expr_node()) {
@@ -556,10 +530,6 @@ proptest! {
     }
 }
 
-// -----------------------------------------------------------------------------
-// 6. options
-// -----------------------------------------------------------------------------
-
 proptest! {
     #[test]
     fn options_typed_option_serde_roundtrip_and_bounds(opt in arb_typed_option()) {
@@ -616,10 +586,6 @@ proptest! {
         }
     }
 }
-
-// -----------------------------------------------------------------------------
-// 7. social
-// -----------------------------------------------------------------------------
 
 proptest! {
     #[test]
@@ -689,10 +655,6 @@ proptest! {
         );
     }
 }
-
-// -----------------------------------------------------------------------------
-// 8. wheel
-// -----------------------------------------------------------------------------
 
 proptest! {
     #[test]

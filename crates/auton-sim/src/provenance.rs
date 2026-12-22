@@ -1,4 +1,4 @@
-//! Bounded in-RAM causal provenance ring buffer and SQLite chronicle archive.
+//! causal provenance ring buffer and sqlite chronicle store
 
 use crate::{MAX_PENDING_SPILL, ProvenanceEdge, ProvenanceError};
 use auton_core::Tick;
@@ -6,7 +6,6 @@ use rusqlite::{Connection, params};
 use std::collections::VecDeque;
 use std::path::Path;
 
-/// Standalone bundled SQLite cold chronicle archive for provenance edges.
 pub struct ChronicleDbInner {
     conn: Connection,
 }
@@ -76,7 +75,6 @@ impl ChronicleDbInner {
     }
 }
 
-/// Bounded in-RAM causal ring buffer spilling oldest evicted edges to `ChronicleDb`.
 pub struct ProvenanceRingInner {
     capacity: usize,
     next_edge_id: u64,

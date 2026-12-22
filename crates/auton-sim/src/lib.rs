@@ -1,8 +1,5 @@
-//! Clean-slate implementation of `auton-sim`.
-//!
-//! Deterministic parallel world tick scheduler, per-chunk agent/item containers,
-//! causal provenance ring buffer + SQLite spill, sharded Zstd-dictionary SQLite
-//! world archives with checkpoint/resume, and per-mechanic soundness checks.
+//! deterministic world tick scheduler, chunk containers, provenance log,
+//! sharded zstd sqlite archives, and soundness checks
 
 mod archive;
 mod chunk;

@@ -1,9 +1,5 @@
-//! Clean-slate public contract facade for `auton-translate`.
-//!
-//! Read-only archive inspection, overlapping community clustering, lazy rasterization & XYZ tiles,
-//! binary agent streaming, procedural SVG synthesis, deterministic de-biased prose translation,
-//! 6-chapter `WORLD STORY` synthesis, counterfactual lab diffing, streaming 7-table Zstd Apache
-//! Parquet export, and localhost-only `axum` HTTP server.
+//! read-only archive inspection, clustering, raster/tiles, svg synthesis, prose translation,
+//! story synthesis, counterfactual diffing, parquet export, and local http server
 
 pub mod cluster;
 pub mod compare;

@@ -1,49 +1,34 @@
-//! Public configuration, diagnostic, enum, and error types for `auton-worldgen`.
+//! public config, enum, summary, and error types
 
 use auton_ca::CHUNK_DIM;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Number of lithology classes.
 pub const LITHOLOGY_COUNT: usize = 6;
-/// Number of biome classes.
 pub const BIOME_COUNT: usize = 8;
-/// Number of stratum mineral classes.
 pub const MINERAL_COUNT: usize = 24;
-/// Number of vertical mineral strata layers per tile.
 pub const STRATA_LAYER_COUNT: usize = 8;
-/// Minimum allowed tectonic valley/basin count.
 pub const MIN_VALLEY_COUNT: u8 = 2;
-/// Maximum allowed tectonic valley/basin count.
 pub const MAX_VALLEY_COUNT: u8 = 6;
-/// Default safety cap for transient heap memory during world generation (4 GiB).
+/// 4 gib cap on transient heap buffers
 pub const DEFAULT_MAX_TRANSIENT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
-/// Typed errors returned by `auton-worldgen` validation and generation boundaries.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WorldgenError {
-    /// Grid dimensions are zero, too small, or not aligned to `auton_ca::CHUNK_DIM`.
     InvalidDimensions {
         width: u16,
         height: u16,
         chunk_dim: usize,
     },
-    /// `valley_count` lies outside `[MIN_VALLEY_COUNT, MAX_VALLEY_COUNT]`.
     InvalidValleyCount { count: u8 },
-    /// A climate configuration parameter is non-finite or out of domain.
     InvalidClimateParameter { field: &'static str, value: f32 },
-    /// Estimated transient RAM exceeds the configured [`WorldgenLimits::max_transient_bytes`].
     MemoryBudgetExceeded {
         estimated_bytes: u64,
         limit_bytes: u64,
     },
-    /// Raw mineral identifier does not map to a valid `StratumMineral` (`0..=23`).
     InvalidMineralId { id: u8 },
-    /// Requested mineral mass is non-finite or `<= 0.0`.
     InvalidGrams { grams: f32 },
-    /// Non-finite floating-point value encountered during generation.
     NonFiniteState { stage: &'static str },
-    /// Flat grid index calculation overflowed `u32` or `usize`.
     IndexOverflow { width: u16, height: u16 },
 }
 
@@ -90,7 +75,7 @@ impl fmt::Display for WorldgenError {
 
 impl std::error::Error for WorldgenError {}
 
-/// Bedrock lithology controlling stream-power erodibility and mineral suites.
+/// controls stream-power erodibility and mineral suites
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Lithology {
@@ -103,7 +88,6 @@ pub enum Lithology {
 }
 
 impl Lithology {
-    /// Strict conversion from raw `u8`; returns `None` outside `0..=5`.
     pub fn try_from_u8(v: u8) -> Option<Self> {
         match v {
             0 => Some(Self::Granite),
@@ -116,7 +100,6 @@ impl Lithology {
         }
     }
 
-    /// Stream-power erodibility coefficient for this lithology.
     pub fn erodibility(self) -> f32 {
         match self {
             Self::Granite => 0.55,
@@ -129,7 +112,6 @@ impl Lithology {
     }
 }
 
-/// Surface biome derived from elevation, river discharge, temperature, and moisture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Biome {
@@ -144,7 +126,6 @@ pub enum Biome {
 }
 
 impl Biome {
-    /// Strict conversion from raw `u8`; returns `None` outside `0..=7`.
     pub fn try_from_u8(v: u8) -> Option<Self> {
         match v {
             0 => Some(Self::PelagicOcean),
@@ -160,7 +141,6 @@ impl Biome {
     }
 }
 
-/// Climate parameters governing latitudinal temperature gradient and orographic winds.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ClimateConfig {
     pub warm_edge_temp_c: f32,
@@ -181,7 +161,6 @@ impl Default for ClimateConfig {
 }
 
 impl ClimateConfig {
-    /// Validates finiteness and domain bounds of climate parameters.
     pub fn validate(&self) -> Result<(), WorldgenError> {
         if !self.warm_edge_temp_c.is_finite() {
             return Err(WorldgenError::InvalidClimateParameter {
@@ -205,7 +184,6 @@ impl ClimateConfig {
     }
 }
 
-/// Seed-deterministic world generation parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WorldgenConfig {
     pub width: u16,
@@ -230,7 +208,6 @@ impl Default for WorldgenConfig {
 }
 
 impl WorldgenConfig {
-    /// Validates grid dimensions, valley count, and climate parameters.
     pub fn validate(&self) -> Result<(), WorldgenError> {
         let w = self.width as usize;
         let h = self.height as usize;
@@ -254,7 +231,6 @@ impl WorldgenConfig {
         Ok(())
     }
 
-    /// Validates configuration including transient RAM budget against `limits`.
     pub fn validate_with_limits(&self, limits: &WorldgenLimits) -> Result<(), WorldgenError> {
         self.validate()?;
         let estimated_bytes = estimate_transient_bytes(self.width, self.height);
@@ -268,7 +244,6 @@ impl WorldgenConfig {
     }
 }
 
-/// Resource safety limits applied before allocating transient worldgen buffers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorldgenLimits {
     pub max_transient_bytes: u64,
@@ -282,22 +257,20 @@ impl Default for WorldgenLimits {
     }
 }
 
-/// Estimates peak transient heap usage in bytes for a `width x height` generation run.
+/// peak transient heap estimate in bytes for `width x height`
 pub fn estimate_transient_bytes(width: u16, height: u16) -> u64 {
     let n = (width as u64).saturating_mul(height as u64);
     if n == 0 {
         return 0;
     }
-    // Flat buffers: uplift(4) + elev(4) + prev_elev(4) + area(4) + order(4)
-    //             + d8_dir(1) + indegree(1) + meta_bits(1) + heap reserve(4) = 27 B/cell
-    // Plus visited_bits bitset (1 bit/cell).
+    // flat buffers: uplift(4)+elev(4)+prev_elev(4)+area(4)+order(4)+d8_dir(1)+indegree(1)+meta_bits(1)+heap(4) = 27 b/cell
+    // plus visited_bits bitset (1 bit/cell)
     const PER_CELL_BYTES: u64 = 27;
     let flat = n.saturating_mul(PER_CELL_BYTES);
     let visited = n.div_ceil(8);
     flat.saturating_add(visited).min(u64::MAX - 1)
 }
 
-/// Aggregate diagnostics produced alongside a generated `auton_ca::DirtySparseGrid`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldgenSummary {
     pub width: u16,

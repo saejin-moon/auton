@@ -1,7 +1,4 @@
-//! Stage 1B Blind Property-Based Test (PBT) gate for `auton-gpu`.
-//!
-//! Derived strictly from `specs/auton-gpu/SPEC.md` and the public contract in `src/lib.rs`.
-//! No implementation details are assumed.
+//! property-based tests for auton-gpu public contract
 
 use auton_gpu::{
     should_use_gpu, AgentBodyFlags, BackendMode, CaBaseTile, CaChunkMeta, CaChunkPeak,
@@ -12,7 +9,7 @@ use bytemuck::{bytes_of, from_bytes};
 use proptest::prelude::*;
 use std::mem::size_of;
 
-/// Arbitrary `f32` covering normal values, `-0.0`, subnormals, `±Inf`, and arbitrary `NaN` payloads.
+/// covers normals, -0.0, subnormals, infinities, and nan payloads
 fn arb_f32_bits() -> impl Strategy<Value = f32> {
     prop_oneof![
         4 => any::<u32>().prop_map(f32::from_bits),
@@ -28,7 +25,7 @@ fn arb_f32_bits() -> impl Strategy<Value = f32> {
             Just(f32::MAX),
             Just(f32::MIN_POSITIVE),
             Just(f32::from_bits(1)), // smallest positive subnormal
-            Just(f32::from_bits(0x8000_0001)), // smallest magnitude negative subnormal
+            Just(f32::from_bits(0x8000_0001)), // smallest negative subnormal
         ],
     ]
 }
@@ -293,7 +290,6 @@ proptest! {
         );
         let masked_prim = active_prim & (AgentBodyFlags::PRIM_MASK as u8);
 
-        // Accessor round-trip invariants
         prop_assert_eq!(flags.is_alive(), alive);
         prop_assert_eq!(flags.has_held_item(), held_item);
         prop_assert_eq!(flags.is_mounted(), mounted);
@@ -301,7 +297,6 @@ proptest! {
         prop_assert_eq!(flags.active_prim(), masked_prim);
         prop_assert_eq!(flags.wake_phase(), wake_phase);
 
-        // Exact bit layout invariants from SPEC §1.3
         let expected_bits = (u32::from(alive) << 0)
             | (u32::from(held_item) << 1)
             | (u32::from(mounted) << 2)
@@ -337,7 +332,7 @@ proptest! {
         prop_assert!(agent.x_f32 >= 0.0 && agent.x_f32 <= max_x);
         prop_assert!(agent.y_f32 >= 0.0 && agent.y_f32 <= max_y);
 
-        // Idempotence: sanitizing an already-sanitized record must not change any bits.
+        // idempotent: second sanitize must be bit-identical
         let snapshot = bytes_of(&agent).to_vec();
         prop_assert_eq!(agent.sanitize_inplace(width, height), Ok(()));
         prop_assert_eq!(bytes_of(&agent), snapshot.as_slice());

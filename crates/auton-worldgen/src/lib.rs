@@ -1,4 +1,4 @@
-//! Seed-deterministic geomorphology, drainage erosion, climate, and mineral strata generation.
+//! seed-det geomorphology, drainage erosion, climate, and mineral strata gen
 
 mod climate;
 mod hydrology;
@@ -15,14 +15,13 @@ pub use types::{
 
 use auton_ca::DirtySparseGrid;
 
-/// Generates a deterministic world using [`WorldgenLimits::default`].
 pub fn generate_world(
     cfg: &WorldgenConfig,
 ) -> Result<(DirtySparseGrid, WorldgenSummary), WorldgenError> {
     generate_world_with_limits(cfg, &WorldgenLimits::default())
 }
 
-/// Generates a deterministic world enforcing `limits` before allocating transient buffers.
+/// checks `limits` before allocating transient buffers
 pub fn generate_world_with_limits(
     cfg: &WorldgenConfig,
     limits: &WorldgenLimits,
@@ -42,10 +41,10 @@ pub fn generate_world_with_limits(
         });
     }
 
-    // Stage 1: Tectonic plates, sutures, fault arcs, lithology, coastlines.
+    // stage 1: plates, sutures, faults, lithology, coastlines
     let mut tectonics = terrain::generate_tectonics(cfg, w, h, n);
 
-    // Stage 2: Priority-Flood sink drainage, stream-power incision, and hillslope diffusion.
+    // stage 2: priority-flood drain, stream-power incision, hillslope diffusion
     let drainage = hydrology::erode_and_drain(
         w,
         h,
@@ -55,7 +54,7 @@ pub fn generate_world_with_limits(
         &tectonics.meta_bits,
     );
 
-    // Stage 3: Orographic moisture & river discharge (reuse `uplift` buffer as `discharge`).
+    // stage 3: orographic precip + river discharge (reuses `uplift` buffer)
     let precip_q =
         climate::compute_orographic_precip(w, n, &tectonics.elev, cfg.climate.wind_from_east);
     let mut discharge = tectonics.uplift;
@@ -69,7 +68,7 @@ pub fn generate_world_with_limits(
         &mut discharge,
     );
 
-    // Stage 4: Climate, biome synthesis, mineral strata & chunk assembly.
+    // stage 4: climate, biomes, strata, chunk assembly
     climate::assemble_chunks_and_summary(
         cfg,
         w,

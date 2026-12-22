@@ -14,7 +14,6 @@ pub const ATM_PRESSURE_PA: f32 = 101_325.0;
 pub const GAS_CONSTANT_R: f32 = 8.31446;
 pub const FARADAY_C_MOL: f32 = 96_485.33;
 
-/// Errors returned by fallible structural assembly operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssemblyError {
     NodeCapacityExceeded,
@@ -48,7 +47,6 @@ impl fmt::Display for AssemblyError {
 
 impl std::error::Error for AssemblyError {}
 
-/// Physical coupling joint between two nodes inside a `StructuralAssembly`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum JointKind {
@@ -60,7 +58,6 @@ pub enum JointKind {
     CompliantGap = 5,
 }
 
-/// One physical component node inside a `StructuralAssembly`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct AssemblyNode {
     pub comp: MatterComp,
@@ -82,7 +79,6 @@ impl Default for AssemblyNode {
     }
 }
 
-/// Physical joint edge connecting node indices `a` and `b`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct AssemblyJoint {
     pub a: u8,
@@ -94,7 +90,7 @@ pub struct AssemblyJoint {
     pub snapped: bool,
 }
 
-/// Level-1 cached physical matrices rebuilt only on topology/geometry changes.
+/// cached physical parameters rebuilt only on topology/geometry changes
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct AssemblyTopologyCache {
     pub total_mass_kg: f32,
@@ -120,7 +116,7 @@ pub struct AssemblyTopologyCache {
     pub acoustic_fundamental_hz: f32,
 }
 
-/// Damped EM wave pulse emitted by rapid current shifts (`dI/dt`).
+/// damped em pulse emitted on rapid di/dt
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EmWavePulse {
     pub origin_x_m: f32,
@@ -130,7 +126,6 @@ pub struct EmWavePulse {
     pub payload_u64: u64,
 }
 
-/// Environment boundary inputs for one SI-calibrated assembly step.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AssemblyEnv {
     pub ambient_temp_k: f32,
@@ -168,7 +163,6 @@ impl Default for AssemblyEnv {
     }
 }
 
-/// Diagnostics returned by one SI step.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct AssemblyStepReport {
     pub cavity_pressure_pa: f32,
@@ -187,7 +181,7 @@ pub struct AssemblyStepReport {
     pub em_pulse: Option<EmWavePulse>,
 }
 
-/// Sparse multi-node physical assembly stored in a `SlotPool<AssemblyMarker, StructuralAssembly>`.
+/// sparse multi-node assembly stored in a slot pool
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructuralAssembly {
     pub id: AssemblyId,
@@ -418,7 +412,7 @@ impl StructuralAssembly {
         cache.anode_node_idx = anode_idx;
         cache.optical_focus_gain = clamp_finite(optical_gain, 1.0, 20.0);
 
-        // Inspect joints for axle, sealed cavity, compliant gap, and conductive graph BFS
+        // collect joints and build conductive adjacency graph
         let mut adj = vec![Vec::<usize>::new(); n];
         let mut res_sum = 0.0f32;
         for j in &self.joints {
@@ -455,7 +449,7 @@ impl StructuralAssembly {
             }
         }
 
-        // BFS over conductive edges to count connected nodes
+        // largest connected conductive component
         let mut visited = vec![false; n];
         let mut max_comp = 0usize;
         for start in 0..n {
@@ -520,7 +514,7 @@ impl StructuralAssembly {
         let mass = self.cache.total_mass_kg.max(1e-3);
         let inertia = self.cache.moment_of_inertia_kg_m2.max(0.05);
 
-        // 1. Exact exponential thermal relaxation + Carnot-bounded steam cavity work
+        // exponential thermal relaxation + carnot-bounded steam cavity work
         let mut cavity_p = ATM_PRESSURE_PA;
         let mut thermal_torque = 0.0f32;
         if self.cache.sealed_cavity_vol_m3 > 0.0 && !self.nodes.is_empty() {
@@ -534,7 +528,7 @@ impl StructuralAssembly {
                 let carnot = clamp_finite(1.0 - amb_t / t_boiler, 0.0, 0.85);
                 let work_torque = delta_p * self.cache.piston_area_m2 * 0.05 * carnot;
                 thermal_torque = clamp_finite(work_torque, 0.0, 1e5);
-                // First-law cooling proportional to extracted work
+                // first-law cooling proportional to extracted work
                 let cooling_k = clamp_finite((thermal_torque * dt) / (mass * 450.0).max(1.0), 0.0, (t_boiler - amb_t).max(0.0));
                 self.nodes[0].temp_k = clamp_finite(t_boiler - cooling_k, amb_t, 5000.0);
             }
@@ -547,7 +541,7 @@ impl StructuralAssembly {
         report.cavity_pressure_pa = cavity_p;
         report.thermal_torque_n_m = thermal_torque;
 
-        // 2. Passive closed-form rotor + EM circuit integration
+        // passive closed-form rotor + em circuit integration
         let prev_i = clamp_finite(self.circuit_current_a, -1e4, 1e4);
         let emf = self.cache.open_circuit_emf_v;
         let r_ohm = self.cache.total_resistance_ohm.max(0.1);
@@ -580,7 +574,7 @@ impl StructuralAssembly {
         report.em_mech_power_w = mech_w;
         report.em_source_power_w = clamp_finite(joule_w + mech_w, -1e8, 1e8);
 
-        // 3. Compliant gap relay actuation & EM pulse on rapid dI/dt
+        // compliant gap relay actuation and em pulse on rapid di/dt
         let di_dt = (current - prev_i).abs() / dt;
         if self.cache.has_compliant_gap {
             let close = current.abs() >= self.cache.gap_actuation_current_a;
@@ -600,7 +594,7 @@ impl StructuralAssembly {
             });
         }
 
-        // 4. Flexible tether Hookean tension & overload snapping
+        // hookean tether tension; snaps above 5000 n
         let mut max_tension = 0.0f32;
         let mut snapped_count = 0u32;
         for j in &mut self.joints {
@@ -618,7 +612,7 @@ impl StructuralAssembly {
         report.max_tether_tension_n = max_tension;
         report.tethers_snapped = snapped_count;
 
-        // 5. Sub-stepped 3D kinematics
+        // sub-stepped 3d kinematics
         let substeps = ((dt / 0.5).ceil() as usize).clamp(1, 10);
         let h = dt / (substeps as f32);
         let water_surface_z = terrain_elev + water_depth;
@@ -661,7 +655,7 @@ impl StructuralAssembly {
             if sub_frac > 0.0 {
                 fx += (water_flow - self.vx_m_s) * 20.0 * sub_frac;
             }
-            // Ground rolling resistance & slope
+            // ground rolling resistance and slope
             let on_ground = z <= terrain_elev + 0.01;
             if on_ground {
                 let mu = if self.cache.has_axle {
@@ -693,7 +687,7 @@ impl StructuralAssembly {
                     self.vz_m_s = 0.0;
                 }
             }
-            // Damp vertical launch impulse when floating
+            // damp vertical launch impulse when floating
             if water_depth > 0.0 && buoy >= weight && self.z_m > water_surface_z {
                 self.z_m = water_surface_z;
                 self.vz_m_s = self.vz_m_s.min(0.0);

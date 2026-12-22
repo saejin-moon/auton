@@ -1,4 +1,4 @@
-//! Localhost-only read-only `axum` HTTP server.
+//! localhost-only read-only axum http server
 
 use crate::TranslateError;
 use crate::compare::{build_comparison, format_repro_command};

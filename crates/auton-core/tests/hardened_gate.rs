@@ -1,15 +1,9 @@
-//! Stage 3B targeted mutation-hardening tests for `auton-core`.
+//! mutation-hardening tests for `auton-core`
 //!
-//! Each test targets a specific surviving mutant identified during mutation
-//! testing of the initial EBT/PBT suites. Equivalent or practically
-//! unreachable mutants are documented here with justifications:
-//! - M09 (`ids` L344 `self.slots.len() >= u32::MAX as usize` -> `>`):
-//!   Allocating `u32::MAX` slots requires tens of GiB of RAM in unit tests.
-//! - M14 (`math` L569 `lnf(k.max(1) as f32)` -> `lnf(k as f32)`):
-//!   Equivalent mutant per specification report (`lnf(0.0) == lnf(1.0) == 0.0`).
-//! - M16 (`rng` L920 `if p.is_nan() || p <= 0.0` -> `< 0.0`):
-//!   Equivalent mutant because `next_f32()` produces values in `[0.0, 1.0)`,
-//!   so `next_f32() < 0.0` is always `false` when `p == 0.0`.
+//! equivalent / unreachable mutants:
+//! - m09 (`ids` `self.slots.len() >= u32::MAX as usize` -> `>`): allocating `u32::MAX` slots needs tens of gib
+//! - m14 (`math` `lnf(k.max(1) as f32)` -> `lnf(k as f32)`): equivalent since `lnf(0.0) == lnf(1.0) == 0.0`
+//! - m16 (`rng` `if p.is_nan() || p <= 0.0` -> `< 0.0`): equivalent since `next_f32()` is in `[0.0, 1.0)`
 
 use auton_core::config::{ConfigError, ScaleConfig};
 use auton_core::ids::{AgentMarker, PoolError, SlotPool};
@@ -30,8 +24,7 @@ struct RawSlotPool<T> {
     live_count: usize,
 }
 
-/// Kills M07: duplicate index in `free_list` must be rejected even when
-/// `free_list.len() + live_count == slots.len()`.
+/// m07: reject duplicate `free_list` index even when `free_list.len() + live_count == slots.len()`
 #[test]
 fn m07_slot_pool_validate_rejects_duplicate_free_list_index() {
     let raw = RawSlotPool::<u32> {
@@ -61,9 +54,7 @@ fn m07_slot_pool_validate_rejects_duplicate_free_list_index() {
     );
 }
 
-/// Kills M08: desynced `live_count` must be rejected even when
-/// `free_list` entries are unique/in-bounds/vacant and
-/// `free_list.len() + live_count == slots.len()`.
+/// m08: reject desynced `live_count` even when counts still sum to `slots.len()`
 #[test]
 fn m08_slot_pool_validate_rejects_desynced_live_count() {
     let raw = RawSlotPool::<u32> {
@@ -93,12 +84,8 @@ fn m08_slot_pool_validate_rejects_desynced_live_count() {
     );
 }
 
-/// Kills M15: `gen_range_u32` must use rejection sampling to avoid modulo bias.
-///
-/// With `upper = 0xC000_0000` (3/4 of 2^32):
-/// - Unbiased `zone` yields P(v < 0x4000_0000) = 1/3 (~333 of 1000).
-/// - Mutated `zone = u32::MAX` folds `[0xC000_0000, u32::MAX)` into `[0, 0x4000_0000)`,
-///   yielding P(v < 0x4000_0000) ≈ 1/2 (~500 of 1000).
+/// m15: rejection sampling avoids modulo bias
+/// with `upper = 0xc000_0000`: unbiased gives p(v < 0x4000_0000) = 1/3 (~333/1000); biased gives ~1/2 (~500/1000)
 #[test]
 fn m15_gen_range_u32_avoids_modulo_bias() {
     let mut rng = DetRng::new(1, 2, 3);
@@ -121,8 +108,7 @@ fn m15_gen_range_u32_avoids_modulo_bias() {
     );
 }
 
-/// Kills M19: exact boundary `chunk_size == 2` must be accepted when
-/// `max_move_tiles_per_tick <= 1`, and rejected when `max_move_tiles_per_tick == 2`.
+/// m19: `chunk_size == 2` allows `max_move <= 1`, rejects `2`
 #[test]
 fn m19_scale_config_accepts_chunk_size_two_boundary() {
     let valid = ScaleConfig {
@@ -146,8 +132,7 @@ fn m19_scale_config_accepts_chunk_size_two_boundary() {
     );
 }
 
-/// Kills M26: `decode_snapshot` must accept payload exactly equal to
-/// `max_decompressed_bytes` and reject `exact_len - 1`.
+/// m26: accept `max_decompressed_bytes == exact_len`, reject `exact_len - 1`
 #[test]
 fn m26_decode_snapshot_exact_size_limit_boundary() {
     let value: Vec<u32> = vec![1, 2, 3, 4];
@@ -179,12 +164,7 @@ fn m26_decode_snapshot_exact_size_limit_boundary() {
     );
 }
 
-/// Documents M27 (`snapshot` L1286 `if inner.read(&mut trailing)? != 0` -> `if false && ...`):
-/// `zstd::Decoder::new(reader)` decodes concatenated frames by default, so
-/// `decoder.by_ref().take(cap).read_to_end(&mut raw)` attempts to parse any
-/// trailing bytes `[0xDE, 0xAD]` as a second frame and returns
-/// `Err(SnapshotError::Io("Unknown frame descriptor"))` before line 1286 is reached.
-/// This test still locks in that trailing bytes after the zstd frame are rejected.
+/// m27: zstd decoder tries to parse trailing bytes as a second frame and errors before the eof check
 #[test]
 fn m27_decode_snapshot_rejects_trailing_bytes_after_zstd_frame() {
     let value: u64 = 42;
@@ -200,8 +180,7 @@ fn m27_decode_snapshot_rejects_trailing_bytes_after_zstd_frame() {
     );
 }
 
-/// Kills M29: zstd Frame_Header_Descriptor at offset `44 + 4` must have the
-/// Content_Checksum_flag bit (`0x04`) set.
+/// m29: frame header descriptor at `44 + 4` must set content_checksum_flag (`0x04`)
 #[test]
 fn m29_encode_snapshot_sets_zstd_content_checksum_flag() {
     let value: u64 = 12345;

@@ -1,12 +1,9 @@
-//! Clean-slate implementation for `auton-mind`.
-//!
-//! Zero `unsafe` code, zero global mutable state, zero implicit I/O.
+//! agent mind primitives for auton-mind (no unsafe, no globals, no implicit io)
 
 use auton_core::ids::{AgentMarker, GenId};
 use auton_core::rng::RngError;
 use std::fmt;
 
-/// Typed generational agent identifier aligned with `auton-core`.
 pub type AgentId = GenId<AgentMarker>;
 
 #[inline]
@@ -14,7 +11,6 @@ pub(crate) fn is_valid_f32(x: f32) -> bool {
     x.is_finite() && !(x == 0.0 && x.is_sign_negative())
 }
 
-/// Crate-level error unifying domain errors across `auton-mind`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MindError {
     Arena(ArenaError),
@@ -176,10 +172,6 @@ pub mod options;
 pub mod slab;
 pub mod social;
 pub mod wheel;
-
-// -----------------------------------------------------------------------------
-// Flat re-exports
-// -----------------------------------------------------------------------------
 
 pub use arena::{
     AgentHandles, AgentMind, HOT_FLAGS_MASK, HOT_FLAG_ALIVE, HOT_FLAG_HELD_ITEM, HOT_FLAG_MOUNTED,

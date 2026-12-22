@@ -1,5 +1,4 @@
-//! Read-only `WorldStore` with lazy archive hydration, bounded LRU caching,
-//! and zero `.unwrap()` calls on `RwLock`.
+//! read-only `WorldStore` with lazy archive hydration and bounded lru caches
 
 use crate::TranslateError;
 use crate::types::{ClimateSummary, HydratedYear, RunIndex, RunMeta, YearPeak, YearSummary};
@@ -76,7 +75,7 @@ impl SlotState {
     }
 }
 
-/// Lazy read-only store supporting SQLite archives (and optional compare slot) with bounded LRU caches.
+/// lazy read-only store for sqlite archives (and optional compare slot) with bounded lru caches
 pub struct WorldStore {
     primary: SlotState,
     compare: Option<SlotState>,
@@ -146,7 +145,7 @@ impl WorldStore {
         }
     }
 
-    /// Returns `(latest_year, is_live_or_refreshed)`.
+    /// returns `(latest_year, is_live_or_refreshed)`
     pub fn refresh(&self, slot: RunSlot) -> Result<(u32, bool), TranslateError> {
         let state = self.slot(slot).ok_or(TranslateError::CompareUnavailable)?;
         let is_live = state.is_wal_present();
@@ -171,7 +170,7 @@ impl WorldStore {
     pub fn get_year(&self, slot: RunSlot, year: u32) -> Result<Arc<HydratedYear>, TranslateError> {
         let state = self.slot(slot).ok_or(TranslateError::CompareUnavailable)?;
 
-        // Check LRU hit
+        // lru hit
         {
             let mut lru = state
                 .year_lru
@@ -186,7 +185,7 @@ impl WorldStore {
             }
         }
 
-        // Verify year exists in index
+        // verify year exists in index
         let (width, height) = {
             let idx = state
                 .index
@@ -363,7 +362,7 @@ fn load_index_from_sqlite(path: &Path) -> Result<RunIndex, TranslateError> {
     .map_err(|e| TranslateError::Sqlite(e.to_string()))?;
 
     let mut meta = default_meta();
-    // Best-effort metadata read if `meta` table exists.
+    // best-effort metadata read if `meta` table exists
     if let Ok(mut stmt) = conn.prepare("SELECT key, value FROM meta") {
         let rows = stmt
             .query_map([], |row| {

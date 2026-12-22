@@ -1,6 +1,4 @@
-//! Blind example-based tests (Stage 1A) for `auton-ca`.
-//!
-//! Derived strictly from `specs/auton-ca/SPEC.md` and `crates/auton-ca/src/lib.rs`.
+//! blind example-based tests for auton-ca
 
 use auton_ca::assembly::{
     AIR_DENSITY_KG_M3, AssemblyEnv, AssemblyError, AssemblyJoint, AssemblyNode,
@@ -55,10 +53,6 @@ fn make_flat_land_grid(chunks_x: u16, chunks_y: u16, elev_m: f32) -> DirtySparse
     grid
 }
 
-// ============================================================================
-// 1. Byte Layout & Constants
-// ============================================================================
-
 #[test]
 fn byte_layouts_and_constants_match_spec() {
     assert_eq!(core::mem::size_of::<MatterComp>(), 40);
@@ -84,15 +78,10 @@ fn byte_layouts_and_constants_match_spec() {
     assert!((FARADAY_C_MOL - 96_485.33).abs() < 1e-2);
 }
 
-// ============================================================================
-// 2. `element`
-// ============================================================================
-
 #[test]
 fn element_try_add_rejects_invalid_id_non_finite_negative_and_overflow() {
     let mut comp = MatterComp::default();
 
-    // Invalid element ID
     assert_eq!(
         comp.try_add_element(ELEMENT_COUNT as u8, 10.0),
         Err(ElementError::InvalidElementId {
@@ -104,14 +93,14 @@ fn element_try_add_rejects_invalid_id_non_finite_negative_and_overflow() {
         Err(ElementError::InvalidElementId { id: Element::EMPTY })
     );
 
-    // NaN / Inf / negative rejected without poisoning grams
+    // nan / inf / negative rejected without poisoning grams
     assert!(comp.try_add_element(Element::Fe as u8, f32::NAN).is_err());
     assert!(comp.try_add_element(Element::Fe as u8, f32::INFINITY).is_err());
     assert!(comp.try_add_element(Element::Fe as u8, f32::NEG_INFINITY).is_err());
     assert!(comp.try_add_element(Element::Fe as u8, -1.0).is_err());
     assert_eq!(comp.total_grams(), 0.0);
 
-    // Fill all 6 distinct slots
+    // fill all 6 distinct slots
     let six = [
         Element::H,
         Element::C,
@@ -127,12 +116,12 @@ fn element_try_add_rejects_invalid_id_non_finite_negative_and_overflow() {
     assert!((comp.total_grams() - 60.0).abs() < 1e-4);
     assert!((comp.mass_kg() - 0.06).abs() < 1e-6);
 
-    // Adding to an existing element still succeeds
+    // existing slot accepts more mass
     comp.try_add_element(Element::Fe as u8, 5.0)
         .expect("existing slot accepts more mass");
     assert!((comp.element_grams(Element::Fe) - 15.0).abs() < 1e-4);
 
-    // Adding a 7th distinct element overflows the 6-slot table
+    // 7th distinct element overflows the 6-slot table
     assert_eq!(
         comp.try_add_element(Element::Sn as u8, 1.0),
         Err(ElementError::SlotTableFull)
@@ -165,7 +154,6 @@ fn element_take_fraction_and_stratum_hardness() {
 
 #[test]
 fn element_react_matter_pair_conserves_mass_and_respects_ellingham() {
-    // Exothermic carbon combustion
     let mut fuel = MatterComp::from_pairs(&[(Element::C, 50.0)], 0.0, 0.5, BondPhase::MolecularOrg);
     let mut air = MatterComp::from_pairs(&[(Element::O, 100.0)], 0.0, 0.0, BondPhase::Gas);
     let c_before = fuel.element_grams(Element::C) + air.element_grams(Element::C);
@@ -183,7 +171,7 @@ fn element_react_matter_pair_conserves_mass_and_respects_ellingham() {
     assert!((c_before - c_after).abs() < 1e-3, "C not conserved: {c_before} vs {c_after}");
     assert!((o_before - o_after).abs() < 1e-3, "O not conserved: {o_before} vs {o_after}");
 
-    // Al2O3 resists carbon thermal reduction at 1550 K
+    // al2o3 resists carbon thermal reduction at 1550 k
     let mut alumina = MatterComp::from_pairs(
         &[(Element::Al, 54.0), (Element::O, 48.0)],
         1.0,
@@ -195,7 +183,7 @@ fn element_react_matter_pair_conserves_mass_and_respects_ellingham() {
     let _ = react_matter_pair(&mut alumina, &mut carbon, 1550.0, 0.0, 0.0, 10.0);
     assert!((alumina.oxidation - ox_before).abs() < 1e-5);
 
-    // Al2O3 reduces electrolytically at 4.5 V and 1250 K
+    // al2o3 reduces electrolytically at 4.5 v and 1250 k
     let mut alumina_e = MatterComp::from_pairs(
         &[(Element::Al, 54.0), (Element::O, 48.0)],
         1.0,
@@ -239,17 +227,13 @@ fn element_step_biochemistry_fermentation_vs_putrefaction_and_nan_safety() {
     );
     assert!(props_s.edible_kcal_per_kg <= props_f.edible_kcal_per_kg);
 
-    // NaN inputs must not poison state or panic
+    // nan inputs must not poison state or panic
     let mut nan_test = base_org;
     let out_nan = step_biochemistry(&mut nan_test, f32::NAN, f32::NAN, false, f32::NAN);
     assert!(out_nan.heat_j.is_finite());
     assert!(nan_test.oxidation.is_finite());
     assert!(nan_test.total_grams().is_finite());
 }
-
-// ============================================================================
-// 3. `geometry`
-// ============================================================================
 
 #[test]
 fn geometry_apply_kinematic_force_edge_cases_and_mass_conservation() {
@@ -265,19 +249,17 @@ fn geometry_apply_kinematic_force_edge_cases_and_mass_conservation() {
     assert!(geom.rolling_resistance_coeff(0.5).is_finite());
     assert!(geom.aero_lift_coeff(0.1).is_finite());
 
-    // Zero impulse: no deformation or fracture
     let zero_out = apply_kinematic_force(&mut comp, &mut geom, 7.0, 0.0, 1e-4, 0.5, 293.15);
     assert!(!zero_out.deformed);
     assert_eq!(zero_out.fractured_chip_mass_kg, 0.0);
     assert!(zero_out.chipped_matter.is_none());
 
-    // NaN impulse / NaN hardness: no panic, finite outputs
     let nan_out = apply_kinematic_force(&mut comp, &mut geom, f32::NAN, f32::NAN, 1e-4, 0.5, 293.15);
     assert!(nan_out.heat_generated_j.is_finite());
     assert!(nan_out.spark_temp_k.is_finite());
     assert!(comp.total_grams().is_finite());
 
-    // Hard glancing strike on brittle silica -> spark + conserved chip mass
+    // hard glancing strike on brittle silica -> spark + conserved chip mass
     let init_g = comp.total_grams();
     let strike = apply_kinematic_force(&mut comp, &mut geom, 7.0, 20.0, 1e-5, 0.5, 293.15);
     let chip_g = strike.chipped_matter.map_or(0.0, |c| c.total_grams());
@@ -307,17 +289,13 @@ fn geometry_physical_mark_weathering_and_nan_safety() {
         stone.intensity()
     );
 
-    // NaN and negative dt_days must not resurrect a mark
+    // nan and negative dt_days must not resurrect a mark
     let before = stone.intensity_q;
     let _ = stone.step_weathering(0.5, f32::NAN);
     assert!(stone.intensity_q <= before);
     let _ = stone.step_weathering(0.5, -10.0);
     assert!(stone.intensity_q <= before);
 }
-
-// ============================================================================
-// 4. `ecology`
-// ============================================================================
 
 #[test]
 fn ecology_fauna_cohort_deterministic_and_harvest_floor() {
@@ -343,7 +321,7 @@ fn ecology_fauna_cohort_deterministic_and_harvest_floor() {
     assert_eq!(a.count, b.count);
     assert!(a.count >= 1 && a.count <= a.carrying_cap);
 
-    // Harvest never drops cohort below count == 1
+    // harvest never drops cohort below count == 1
     let mut pair = FaunaCohort { count: 2, ..base };
     let harvested = pair.harvest_one().expect("count 2 should allow harvesting 1");
     assert!(harvested.0 > 0.0);
@@ -367,10 +345,6 @@ fn ecology_pathogen_exposure_risk_bounds() {
     assert!((0.0..=0.5).contains(&mid), "risk out of [0.0, 0.5]: {mid}");
 }
 
-// ============================================================================
-// 5. `assembly`
-// ============================================================================
-
 #[test]
 fn assembly_try_add_node_try_bind_and_validate() {
     let mut asm = StructuralAssembly::new(make_assembly_id(0, 1), 0.0, 0.0, 10.0);
@@ -378,7 +352,6 @@ fn assembly_try_add_node_try_bind_and_validate() {
     let n1 = asm.try_add_node(make_iron_node(500.0)).expect("add n1");
     assert_eq!((n0, n1), (0, 1));
 
-    // Invalid binds
     assert!(matches!(
         asm.try_bind(0, 0, JointKind::Rigid, 1.0, 100.0),
         Err(AssemblyError::SelfLoopJoint { index: 0 })
@@ -400,7 +373,6 @@ fn assembly_try_add_node_try_bind_and_validate() {
         .expect("valid bind");
     asm.validate().expect("valid assembly");
 
-    // Mutate to invalid joint index -> validate rejects
     asm.joints.push(AssemblyJoint {
         a: 0,
         b: 20,
@@ -413,12 +385,10 @@ fn assembly_try_add_node_try_bind_and_validate() {
     assert!(asm.validate().is_err());
     asm.joints.pop();
 
-    // Mutate to NaN coord -> validate rejects
     asm.x_m = f32::NAN;
     assert!(asm.validate().is_err());
     asm.x_m = 0.0;
 
-    // Fill to MAX_ASSEMBLY_NODES then reject overflow
     while asm.nodes.len() < MAX_ASSEMBLY_NODES {
         asm.try_add_node(make_iron_node(10.0))
             .expect("within capacity");
@@ -428,7 +398,6 @@ fn assembly_try_add_node_try_bind_and_validate() {
         Err(AssemblyError::NodeCapacityExceeded)
     );
 
-    // Oversized joints vector rejected by validate()
     let mut many_joints = StructuralAssembly::new(make_assembly_id(1, 1), 0.0, 0.0, 0.0);
     many_joints.try_add_node(make_iron_node(10.0)).unwrap();
     many_joints.try_add_node(make_iron_node(10.0)).unwrap();
@@ -468,10 +437,6 @@ fn assembly_step_si_stays_finite_with_clean_and_nan_env() {
     assert!(asm.x_m.is_finite() && asm.y_m.is_finite() && asm.z_m.is_finite());
 }
 
-// ============================================================================
-// 6. `grid`
-// ============================================================================
-
 #[test]
 fn grid_try_new_rejects_zero_and_unaligned_dims_and_validate_works() {
     assert!(matches!(
@@ -498,12 +463,10 @@ fn grid_try_new_rejects_zero_and_unaligned_dims_and_validate_works() {
     let mut grid = DirtySparseGrid::try_new(64, 64).expect("aligned 64x64 grid");
     grid.validate().expect("fresh grid must be valid");
 
-    // Corrupt bitmask length -> validate catches it
     grid.active_physics_bitmask.push(0);
     assert!(grid.validate().is_err());
     grid.active_physics_bitmask.pop();
 
-    // Corrupt marks with out-of-bounds tile -> validate catches it
     grid.marks.insert(
         ChunkCoord { cx: 0, cy: 0 },
         vec![PhysicalMark::create(999, 999, 1, 2.0)],
@@ -515,11 +478,9 @@ fn grid_try_new_rejects_zero_and_unaligned_dims_and_validate_works() {
 fn grid_try_get_excavate_mark_strata_and_roughness() {
     let mut grid = make_flat_land_grid(2, 2, 20.0);
 
-    // Strata 5-bit round trip
     let tile = grid.base.try_get(3, 4).expect("in-bounds tile");
     assert_eq!(tile.strata_layers(), [1, 2, 3, 4, 5, 6, 7, 8]);
 
-    // OOB try_get
     assert!(matches!(
         grid.base.try_get(64, 0),
         Err(GridError::TileOutOfBounds { x: 64, y: 0 })
@@ -529,7 +490,6 @@ fn grid_try_get_excavate_mark_strata_and_roughness() {
         Err(GridError::TileOutOfBounds { x: 0, y: 64 })
     ));
 
-    // Excavate in-bounds lowers effective elevation; OOB errors
     let elev_before = grid.effective_elevation_m(5, 5);
     let _mineral = grid
         .excavate_tile(TilePos { x: 5, y: 5 }, 2.0)
@@ -540,7 +500,6 @@ fn grid_try_get_excavate_mark_strata_and_roughness() {
         Err(GridError::TileOutOfBounds { .. })
     ));
 
-    // Add physical mark in-bounds vs OOB
     grid.add_physical_mark(PhysicalMark::create(10, 10, 42, 3.0))
         .expect("in-bounds mark");
     assert!(matches!(
@@ -548,16 +507,11 @@ fn grid_try_get_excavate_mark_strata_and_roughness() {
         Err(GridError::TileOutOfBounds { .. })
     ));
 
-    // Base biome roughness finite and non-negative
     for biome_id in 0..=15 {
         let r = base_biome_roughness(biome_id);
         assert!(r.is_finite() && r >= 0.0, "bad roughness {r} for biome {biome_id}");
     }
 }
-
-// ============================================================================
-// 7. `hpa`
-// ============================================================================
 
 #[test]
 fn hpa_build_with_spec_uid_flush_dirty_preserves_spec_and_pathing() {
@@ -584,7 +538,7 @@ fn hpa_build_with_spec_uid_flush_dirty_preserves_spec_and_pathing() {
         .expect("path should exist");
     assert_eq!(first_step, ChunkCoord { cx: 1, cy: 0 });
 
-    // Raise chunk (2, 0) to 80 m (> custom_spec.max_elev_m == 50, < default 175)
+    // raise chunk (2, 0) to 80 m (> custom_spec.max_elev_m == 50, < default 175)
     for lx in 0..CHUNK_DIM {
         for ly in 0..CHUNK_DIM {
             grid.base.update_tile(2 * CHUNK_DIM + lx, ly, |t| {
@@ -602,7 +556,6 @@ fn hpa_build_with_spec_uid_flush_dirty_preserves_spec_and_pathing() {
         .expect("valid query after wall");
     assert_eq!(after_wall, None);
 
-    // Out-of-bounds query returns PortalError::ChunkOutOfBounds
     assert!(matches!(
         graph.next_chunk_step_with_scratch(start, ChunkCoord { cx: 9, cy: 0 }, &mut scratch),
         Err(PortalError::ChunkOutOfBounds { .. })

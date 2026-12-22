@@ -1,7 +1,4 @@
-//! Stage 3B Blind Test-Hardener gate for `auton-translate`.
-//!
-//! Targets surviving mutants M01, M02, M03, M04, M07, M10, M12, and M13
-//! strictly through the public facade contract.
+//! hardened tests for `auton-translate` public api
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -58,10 +55,6 @@ fn fnv1a_palette(id: &str, prime: u64) -> ([u8; 3], &'static str) {
     ATLAS_PALETTE[(hash as usize) % ATLAS_PALETTE.len()]
 }
 
-// ---------------------------------------------------------------------------
-// M01 & M02: cluster_color exact FNV-1a prime & palette modulo spread
-// ---------------------------------------------------------------------------
-
 #[test]
 fn m01_cluster_color_matches_exact_fnv1a_prime_mapping() {
     let ids = [
@@ -101,13 +94,9 @@ fn m02_cluster_color_maps_distinct_ids_to_multiple_palette_colors() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// M03: Social edge valence boundary at 0.05 (exclusive)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn m03_social_edges_at_or_below_0_05_valence_do_not_form_clusters() {
-    // Place agents far apart and with distinct dialects so no spatial/dialect noise interferes.
+    // isolate spatially and dialectically so only social edges matter
     let agents = vec![
         make_agent(1, 10, 10, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
         make_agent(2, 200, 10, [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
@@ -116,7 +105,7 @@ fn m03_social_edges_at_or_below_0_05_valence_do_not_form_clusters() {
     ];
     let lex: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
 
-    // Exact boundary 0.05 and strictly inside (0.0, 0.05] must both be ignored.
+    // boundary 0.05 and below must be ignored
     let weak_edges = vec![
         (1, 2, 0.05_f32),
         (2, 1, 0.05_f32),
@@ -134,7 +123,7 @@ fn m03_social_edges_at_or_below_0_05_valence_do_not_form_clusters() {
         social_weak
     );
 
-    // Just above threshold (0.06) must form a Social cluster.
+    // just above threshold (0.06) forms a cluster
     let valid_edges = vec![(1, 2, 0.06_f32), (2, 1, 0.06_f32)];
     let clusters_valid = cluster_year(1, &agents, &valid_edges, &lex);
     let social_valid: Vec<_> = clusters_valid
@@ -149,14 +138,9 @@ fn m03_social_edges_at_or_below_0_05_valence_do_not_form_clusters() {
     assert_eq!(social_valid[0].members, vec![1, 2]);
 }
 
-// ---------------------------------------------------------------------------
-// M04: Spatial DBSCAN core point threshold is inclusive (>= min_pts)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn m04_spatial_dbscan_core_point_includes_exact_min_pts_sparse() {
-    // n < 25 => eps = 16.0, min_pts = 2.
-    // Two agents within eps=16.0 have neighborhood size exactly 2 (including self).
+    // n < 25 => eps = 16.0, min_pts = 2 (neighborhood includes self)
     let agents = vec![
         make_agent(1, 20, 20, [0.0; 8]),
         make_agent(2, 25, 20, [0.0; 8]),
@@ -176,9 +160,7 @@ fn m04_spatial_dbscan_core_point_includes_exact_min_pts_sparse() {
 
 #[test]
 fn m04_spatial_dbscan_core_point_includes_exact_min_pts_dense() {
-    // n >= 25 => eps = 11.0, min_pts = 4.
-    // Put 4 agents tightly packed (neighborhood size == exactly 4) plus 24 isolated agents
-    // spaced far apart (> 100 tiles) so no other spatial cluster exists.
+    // n >= 25 => eps = 11.0, min_pts = 4; pad with 24 far-apart agents
     let mut agents = vec![
         make_agent(1, 50, 50, [0.0; 8]),
         make_agent(2, 54, 50, [0.0; 8]),
@@ -207,22 +189,18 @@ fn m04_spatial_dbscan_core_point_includes_exact_min_pts_dense() {
     assert_eq!(spatial[0].members, vec![1, 2, 3, 4]);
 }
 
-// ---------------------------------------------------------------------------
-// M07: encode_agents_bin bbox filter is inclusive on all four edges/corners
-// ---------------------------------------------------------------------------
-
 #[test]
 fn m07_encode_agents_bin_bbox_filter_is_inclusive() {
     let bbox = (10.0_f32, 20.0_f32, 30.0_f32, 40.0_f32);
     let agents = vec![
-        // On all four corners (must be INCLUDED)
+        // corners (included)
         make_agent(1, 10, 20, [0.0; 8]),
         make_agent(2, 30, 20, [0.0; 8]),
         make_agent(3, 10, 40, [0.0; 8]),
         make_agent(4, 30, 40, [0.0; 8]),
-        // Strictly inside (must be INCLUDED)
+        // inside (included)
         make_agent(5, 20, 30, [0.0; 8]),
-        // Strictly outside on each edge (must be EXCLUDED)
+        // outside each edge (excluded)
         make_agent(6, 9, 30, [0.0; 8]),
         make_agent(7, 31, 30, [0.0; 8]),
         make_agent(8, 20, 19, [0.0; 8]),
@@ -244,10 +222,6 @@ fn m07_encode_agents_bin_bbox_filter_is_inclusive() {
     let expected: BTreeSet<u64> = [1, 2, 3, 4, 5].into_iter().collect();
     assert_eq!(ids, expected);
 }
-
-// ---------------------------------------------------------------------------
-// M10: render_assembly_svg heat glow threshold at > 450.0 K (not > 650.0 K)
-// ---------------------------------------------------------------------------
 
 fn make_node(temp_k: f32) -> AssemblyNodeDto {
     AssemblyNodeDto {
@@ -286,20 +260,12 @@ fn m10_render_assembly_svg_heat_glow_threshold_450k() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// M12: format_symbol_hex uses XOR-fold (hi ^ lo), not OR-fold (hi | lo)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn m12_format_symbol_hex_xor_folds_high_and_low_u32() {
     assert_eq!(format_symbol_hex(0xFFFF_0000_FFFF_0000), "00000000");
     assert_eq!(format_symbol_hex(0xFFFF_FFFF_FFFF_FFFF), "00000000");
     assert_eq!(format_symbol_hex(0x1234_5678_8765_4321), "95511559");
 }
-
-// ---------------------------------------------------------------------------
-// M13: server::serve rejects non-loopback bind when allow_non_loopback is false
-// ---------------------------------------------------------------------------
 
 fn create_temp_archive_path(label: &str) -> std::path::PathBuf {
     let nanos = SystemTime::now()

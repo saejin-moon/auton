@@ -1,17 +1,4 @@
-//! Targeted regression tests for Stage 3B mutation-hardening (`auton-sim`).
-//!
-//! Mutant mapping:
-//! - M2  (`world.rs:1029`): Reschedule dedup sort order (`(id, tick)` vs `(id, Reverse(tick))`).
-//!       Documented below: the public `WorldSim` facade does not expose a way to inject
-//!       duplicate pending wakes or inspect individual agents' scheduled wake ticks.
-//! - M3  (`world.rs:370`): `WorldSim::new` zero-dimension guard (`||` vs `&&`).
-//! - M4  (`world.rs:382`): `WorldSim::new` calling `config.validate()`.
-//! - M6  (`archive.rs:81`): `decode_keyframe_zst` schema version validation.
-//! - M7  (`archive.rs:98`): `ArchiveLimits::max_decompressed_bytes` exact-boundary check (`>` vs `>=`).
-//! - M8  (`archive.rs:107`): `decode_keyframe_zst` trailing bytes after zstd stream.
-//! - M9  (`archive.rs:112`): `decode_keyframe_zst` BLAKE3 digest verification.
-//! - M10 (`archive.rs:129`): `decode_keyframe_zst` trailing bytes inside bincode payload.
-//! - M12 (`provenance.rs:96`): `ProvenanceRing::with_start_id(_, _, 0)` clamping start ID to `1`.
+//! regression tests for auton-sim mutation hardening
 
 use auton_core::{ProfileConfig, ScaleConfig, Tick};
 use auton_sim::{
@@ -42,18 +29,7 @@ fn build_framed_keyframe(magic: &[u8; 8], schema_version: u32, raw_payload: &[u8
     out
 }
 
-// ---------------------------------------------------------------------------
-// M2: reschedule dedup sort order
-//
-// `WorldSim` exposes no public method to inject duplicate reschedules for the
-// same agent in the same tick or to inspect per-agent next-wake ticks.
-// As a blind test-hardener without white-box access or a golden hash, M2 is
-// not directly killable via the public API alone.
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// M3: WorldSim::new rejects single zero dimension (|| vs &&)
-// ---------------------------------------------------------------------------
+// m2 (reschedule dedup sort order) isn't directly testable through the public facade
 
 #[test]
 fn m3_world_sim_rejects_zero_width() {
@@ -111,10 +87,6 @@ fn m3_world_sim_rejects_both_zero_dimensions() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// M4: WorldSim::new validates ScaleConfig via config.validate()
-// ---------------------------------------------------------------------------
-
 #[test]
 fn m4_world_sim_rejects_negative_tile_meters() {
     let mut cfg = ProfileConfig::research_default(1, 32);
@@ -166,10 +138,6 @@ fn m4_world_sim_rejects_chunk_size_below_two() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// M6: decode_keyframe_zst rejects wrong schema version
-// ---------------------------------------------------------------------------
-
 #[test]
 fn m6_decode_keyframe_rejects_wrong_schema_version() {
     let kf = sample_keyframe();
@@ -191,10 +159,6 @@ fn m6_decode_keyframe_rejects_wrong_schema_version() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// M7: ArchiveLimits exact-boundary check (> vs >=)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn m7_decode_keyframe_respects_exact_decompression_limit_boundary() {
     let kf = sample_keyframe();
@@ -204,7 +168,6 @@ fn m7_decode_keyframe_respects_exact_decompression_limit_boundary() {
     assert!(raw_len > 0);
     let framed = encode_keyframe_zst(&kf, 0).expect("encode valid keyframe");
 
-    // Exact boundary: max_decompressed_bytes == raw_len must succeed.
     let decoded = decode_keyframe_zst(
         &framed,
         ArchiveLimits {
@@ -215,7 +178,6 @@ fn m7_decode_keyframe_respects_exact_decompression_limit_boundary() {
     assert_eq!(decoded.tick, kf.tick);
     assert_eq!(decoded.payload, kf.payload);
 
-    // One byte below boundary: max_decompressed_bytes == raw_len - 1 must fail.
     let err = decode_keyframe_zst(
         &framed,
         ArchiveLimits {
@@ -231,10 +193,6 @@ fn m7_decode_keyframe_respects_exact_decompression_limit_boundary() {
         "expected DecompressionLimitExceeded, got: {err}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// M8: decode_keyframe_zst rejects trailing bytes after zstd stream
-// ---------------------------------------------------------------------------
 
 #[test]
 fn m8_decode_keyframe_rejects_trailing_bytes_after_zstd_stream() {
@@ -253,15 +211,11 @@ fn m8_decode_keyframe_rejects_trailing_bytes_after_zstd_stream() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// M9: decode_keyframe_zst verifies BLAKE3 digest header
-// ---------------------------------------------------------------------------
-
 #[test]
 fn m9_decode_keyframe_rejects_corrupted_blake3_digest() {
     let kf = sample_keyframe();
     let mut framed = encode_keyframe_zst(&kf, 0).expect("encode valid keyframe");
-    // Flip a bit in the header's BLAKE3 digest (bytes[12..44]); zstd stream stays valid.
+    // flip a bit in the blake3 digest header (bytes 12..44) so zstd stream stays valid
     framed[12] ^= 0x01;
 
     let err = decode_keyframe_zst(&framed, ArchiveLimits::default())
@@ -271,10 +225,6 @@ fn m9_decode_keyframe_rejects_corrupted_blake3_digest() {
         "expected ChecksumMismatch, got: {err}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// M10: decode_keyframe_zst rejects trailing bytes inside bincode payload
-// ---------------------------------------------------------------------------
 
 #[test]
 fn m10_decode_keyframe_rejects_trailing_bytes_inside_bincode_payload() {
@@ -293,10 +243,6 @@ fn m10_decode_keyframe_rejects_trailing_bytes_inside_bincode_payload() {
         "expected TrailingBytes, got: {err}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// M12: ProvenanceRing::with_start_id clamps 0 to 1
-// ---------------------------------------------------------------------------
 
 #[test]
 fn m12_provenance_ring_with_start_id_zero_clamps_to_one() {

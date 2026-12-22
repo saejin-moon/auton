@@ -1,7 +1,4 @@
-//! Blind property-based testing gate for `auton-sim` (Stage 1B).
-//!
-//! Written solely against `specs/auton-sim/SPEC.md` and the locked public facade
-//! in `crates/auton-sim/src/lib.rs`.
+//! property-based tests for auton-sim public contract
 
 use auton_core::{AgentMarker, GenId, ProfileConfig, Tick};
 use auton_sim::{
@@ -27,9 +24,6 @@ fn total_phase_ns(p: &StepProfile) -> u128 {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(8))]
 
-    /// Sequential stepping and forced-Rayon stepping must produce bit-exact
-    /// identical canonical hashes (both full and config-excluded) across
-    /// small random seeds, agent counts, and tick horizons.
     #[test]
     fn prop_worldsim_seq_vs_forced_rayon_hash_equivalence(
         seed in any::<u64>(),
@@ -69,8 +63,6 @@ proptest! {
         );
     }
 
-    /// `verify_all_finite()` must hold initially and after arbitrary short
-    /// sequential or parallel tick runs.
     #[test]
     fn prop_worldsim_verify_all_finite_after_short_runs(
         seed in any::<u64>(),
@@ -93,8 +85,6 @@ proptest! {
         prop_assert!(sim.verify_all_finite().is_ok());
     }
 
-    /// `StepProfile` counters must be additive and monotonically non-decreasing
-    /// across successive `step_tick_profiled` calls.
     #[test]
     fn prop_step_profile_additive_and_monotonic(
         seed in any::<u64>(),
@@ -146,8 +136,6 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
-    /// `encode_keyframe_zst` / `decode_keyframe_zst` must roundtrip losslessly
-    /// under default limits and reject payloads exceeding `ArchiveLimits`.
     #[test]
     fn prop_keyframe_zst_roundtrip_and_limit_rejection(
         seed in any::<u64>(),
@@ -183,7 +171,6 @@ proptest! {
         prop_assert_eq!(decoded.config.grid_width, config.grid_width);
         prop_assert_eq!(decoded.config.grid_height, config.grid_height);
 
-        // Serialized keyframe is always larger than 4 bytes, so a 4-byte cap must reject.
         let too_small = ArchiveLimits {
             max_decompressed_bytes: 4,
         };
@@ -195,15 +182,12 @@ proptest! {
             err
         );
 
-        // Flipping a single byte inside the frame must fail integrity/framing checks.
         let mut corrupted = encoded;
         let idx = corrupted.len() / 2;
         corrupted[idx] ^= 0xFF;
         prop_assert!(decode_keyframe_zst(&corrupted, ArchiveLimits::default()).is_err());
     }
 
-    /// `ProvenanceRing` must keep `ram_len() <= capacity` and assign strictly
-    /// monotonic edge IDs over arbitrary record sequences.
     #[test]
     fn prop_provenance_ring_bounded_ram_and_monotonic_ids(
         cap in 1usize..=64,

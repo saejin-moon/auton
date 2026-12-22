@@ -1,4 +1,4 @@
-//! Procedural inline SVG renderers for physical assemblies and symmetric glyphs.
+//! procedural inline svg renderers for assemblies and symmetric glyphs
 
 use crate::types::{AssemblyJointDto, AssemblyNodeDto, BondKind, JointKindDto};
 
@@ -48,7 +48,7 @@ pub fn render_assembly_svg(nodes: &[AssemblyNodeDto], joints: &[AssemblyJointDto
         }
     }
 
-    // Draw joints
+    // joints
     for j in joints {
         let (Some(&(x1, y1)), Some(&(x2, y2))) =
             (positions.get(j.a as usize), positions.get(j.b as usize))
@@ -67,7 +67,7 @@ pub fn render_assembly_svg(nodes: &[AssemblyNodeDto], joints: &[AssemblyJointDto
         ));
     }
 
-    // Draw nodes from continuous geometry
+    // nodes from continuous geometry
     for (i, node) in nodes.iter().enumerate() {
         let (cx, cy) = positions[i];
         let base_r = (node.volume_m3.max(0.001).cbrt() * 62.0).clamp(10.0, 34.0);
@@ -111,7 +111,7 @@ pub fn render_assembly_svg(nodes: &[AssemblyNodeDto], joints: &[AssemblyJointDto
     s
 }
 
-/// Deterministic symmetric 3x3 glyph SVG hashed from `bits`, clamped to `16..=96` px.
+/// deterministic symmetric 3x3 glyph svg hashed from `bits`, clamped to `16..=96` px
 pub fn render_glyph_svg(bits: u64, size_px: u32) -> String {
     let sz = size_px.clamp(16, 96);
     let mut h = bits ^ (bits >> 33);
@@ -126,7 +126,7 @@ pub fn render_glyph_svg(bits: u64, size_px: u32) -> String {
     );
     s.push_str("<rect width=\"3\" height=\"3\" fill=\"#141920\" rx=\"0.3\"/>");
 
-    // Left + middle columns mirrored onto right column for vertical symmetry.
+    // mirror left + middle columns onto right for vertical symmetry
     let mut bit_idx = 0u32;
     for row in 0..3u32 {
         for col in 0..2u32 {

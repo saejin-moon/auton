@@ -1,4 +1,4 @@
-//! De-biased zero-LLM 3-tier prose translator and chronicle synthesis.
+//! de-biased zero-llm 3-tier prose translator and chronicle synthesis
 
 use crate::cluster::CommunityCluster;
 use crate::types::RunIndex;
@@ -63,7 +63,7 @@ pub fn format_agent_handle(id: u64) -> String {
     format!("G{generation}-{slot}")
 }
 
-/// XOR-folds upper and lower 32 bits into 8 uppercase hex chars.
+/// xor-folds upper and lower 32 bits into 8 uppercase hex chars
 pub fn format_symbol_hex(bits: u64) -> String {
     let hi = (bits >> 32) as u32;
     let lo = bits as u32;
@@ -252,7 +252,7 @@ pub fn synthesize_chronicle(index: &RunIndex) -> Vec<ChronicleEntry> {
         };
         let peak = index.peaks.get(&yr);
 
-        // Demographic note
+        // demographic note
         let pop_note = match prev_pop {
             Some(pp) => {
                 let delta = sum.population as isize - pp as isize;
@@ -280,7 +280,7 @@ pub fn synthesize_chronicle(index: &RunIndex) -> Vec<ChronicleEntry> {
         });
         prev_pop = Some(sum.population);
 
-        // Thermal peak
+        // thermal peak
         if sum.max_temp_c >= 100.0 || peak.is_some_and(|p| p.max_temp_c >= 100.0) {
             let (temp_c, loc) = match peak {
                 Some(p) if index.has_localized_peaks => (p.max_temp_c, Some((p.max_temp_x, p.max_temp_y))),
@@ -290,7 +290,7 @@ pub fn synthesize_chronicle(index: &RunIndex) -> Vec<ChronicleEntry> {
             entries.push(build_thermal_entry(yr, temp_c, loc));
         }
 
-        // Ecological / Epidemic
+        // ecological / epidemic
         if sum.peak_pathogen_load > 0.2 {
             let loc = peak
                 .filter(|_| index.has_localized_peaks)

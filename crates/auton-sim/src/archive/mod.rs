@@ -1,4 +1,4 @@
-//! Sharded Zstd-dictionary SQLite world archive (`v2` clean-slate only).
+//! sharded zstd-dict sqlite archive (v2 only)
 
 mod codec;
 mod store;

@@ -1,4 +1,4 @@
-//! Streaming 7-table Zstd Apache Parquet exporter with atomic temp-file + rename semantics.
+//! streaming 7-table zstd parquet exporter with temp-file + rename
 
 use crate::TranslateError;
 use crate::store::WorldStore;
@@ -107,7 +107,7 @@ pub fn export_archive_to_parquet(
     let props = writer_props(config.zstd_level)?;
     let mut total_bytes = 0u64;
 
-    // 1. meta.parquet (21 cols)
+    // meta.parquet (21 cols)
     let meta_schema = Arc::new(Schema::new(vec![
         Field::new("schema_version", DataType::UInt32, false),
         Field::new("world_seed", DataType::UInt64, false),
@@ -171,7 +171,7 @@ pub fn export_archive_to_parquet(
         props.clone(),
     )?;
 
-    // 2. yearly_summaries.parquet (42 cols)
+    // yearly_summaries.parquet (42 cols)
     let ys_schema = yearly_summaries_schema();
     let ys_batch = build_yearly_summaries_batch(&idx, Arc::clone(&ys_schema))?;
     let yearly_rows = ys_batch.num_rows();
@@ -183,7 +183,7 @@ pub fn export_archive_to_parquet(
         props.clone(),
     )?;
 
-    // 3..6: empty-capable schemas streamed per year
+    // empty-capable schemas streamed per year
     let agents_schema = agents_schema();
     total_bytes += write_atomic_parquet(
         out_dir,
@@ -220,7 +220,7 @@ pub fn export_archive_to_parquet(
         props.clone(),
     )?;
 
-    // 7. provenance_edges.parquet (optional, 6 cols)
+    // provenance_edges.parquet (optional, 6 cols)
     let mut provenance_edge_rows = 0usize;
     if config.include_provenance && archive_path.is_file() {
         let (rows, bytes) = export_provenance_table(archive_path, out_dir, &config, props)?;

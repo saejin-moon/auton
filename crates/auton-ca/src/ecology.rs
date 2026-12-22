@@ -3,7 +3,6 @@ use auton_core::DetRng;
 use auton_core::math::clamp_finite;
 use serde::{Deserialize, Serialize};
 
-/// Lightweight species-neutral ecological cohort for local fauna/aquatic organisms.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct FaunaCohort {
     pub species_id: u16,
@@ -58,7 +57,7 @@ impl FaunaCohort {
     }
 }
 
-/// Evaluate pathogen infection probability from environmental load vs. immune strength.
+/// infection probability from env load vs immune strength (capped at 0.5)
 pub fn pathogen_exposure_risk(
     env_load: f32,
     immune_strength: f32,

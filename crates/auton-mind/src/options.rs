@@ -52,7 +52,7 @@ impl MotorPrim {
     }
 }
 
-/// 2-byte typed step (`cond_expr == 0` means unconditional since AST slot 0 is reserved `Empty`).
+/// 2-byte step (`cond_expr == 0` is unconditional; ast slot 0 is empty sentinel)
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct OptionStep {
@@ -80,7 +80,7 @@ impl OptionStep {
     }
 }
 
-/// 32-byte bounded option (`init_mask` / `term_mask` match quantized 31-bit context hashes).
+/// 32-byte bounded option (`init_mask` / `term_mask` match 31-bit context hashes)
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct TypedOption {
@@ -236,7 +236,6 @@ pub fn imitate_observed_slice(
         });
     }
 
-    // Deduplicate against existing occupied options.
     for (i, existing) in learner_ops.iter_mut().enumerate() {
         if existing.occupied()
             && existing.step_len() == step_len
@@ -280,7 +279,6 @@ pub fn imitate_observed_slice(
         });
     }
 
-    // Evict lowest-uses slot.
     let mut victim = 0usize;
     let mut min_uses = u16::MAX;
     for (i, o) in learner_ops.iter().enumerate() {

@@ -1,4 +1,4 @@
-//! Safe blocking executor (`std::task::Wake` + `Condvar`) and `wgpu` error-scope guard.
+//! blocking executor (wake + condvar) and wgpu error-scope guard
 
 use std::future::Future;
 use std::sync::{Arc, Condvar, Mutex};
@@ -52,7 +52,7 @@ pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// Ensures a pushed `wgpu::ErrorScopeGuard` is always popped even on early exit.
+/// guarantees pushed error scope is popped on early return
 pub(crate) struct ErrorScopeGuard {
     scope: Option<wgpu::ErrorScopeGuard>,
 }

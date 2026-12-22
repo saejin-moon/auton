@@ -1,5 +1,4 @@
-// CA Hourly Stencil & Daily Growth Compute Kernel (ca_step.wgsl)
-// Workgroup size: (16, 16, 1); dispatch: (2, 2, chunk_count) covering 32x32 tiles per chunk.
+// dispatch: (2, 2, chunk_count) covering 32x32 tiles per chunk
 
 struct CaParams {
     chunk_count: u32,
@@ -114,7 +113,6 @@ fn ca_step_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var st = ca_in[idx];
 
     if (params.is_hour != 0u && cmeta.still_active != 0u) {
-        // River recharge
         if (base.river_discharge > 25.0 && st.water_depth_m < 0.40) {
             st.water_depth_m = min(0.40, st.water_depth_m + 0.02);
         }
@@ -144,13 +142,13 @@ fn ca_step_main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let nb_base = base_tiles[nidx];
             let nb_st = ca_in[nidx];
 
-            // Symmetric thermal stencil (threshold 0.02, factor 0.08)
+            // symmetric thermal stencil
             let dt = nb_st.temperature_c - self_temp;
             if (abs(dt) > 0.02) {
                 temp_flux = temp_flux + dt * 0.08;
             }
 
-            // Seepage & water head outflow/inflow (min drop 0.05, conservative 0.25x inflow)
+            // conservative 0.25x inflow scaling
             if (nb_st.water_depth_m > 0.05) {
                 seepage = seepage + 0.005 * min(nb_st.water_depth_m, 1.0);
             }
@@ -164,7 +162,6 @@ fn ca_step_main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 water_flux = water_flux + 0.25 * min(nb_st.water_depth_m * 0.25, drop_in * 0.1);
             }
 
-            // Pathogen advection
             if (nb_st.pathogen_load > st.pathogen_load) {
                 path_inflow = path_inflow + (nb_st.pathogen_load - st.pathogen_load) * 0.04;
             }
@@ -173,14 +170,13 @@ fn ca_step_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         st.water_depth_m = clamp(st.water_depth_m + water_flux, 0.0, 12.0);
         st.moisture_delta = clamp(st.moisture_delta + seepage, 0.0, 0.6);
 
-        // Ambient thermal relaxation with roof occlusion shelter
+        // roof occlusion slows thermal relaxation
         let ambient_c = base.temp_mean_c + params.seasonal_temp_offset_c;
         let shelter = clamp(st.roof_occlusion, 0.0, 1.0);
         let relax_rate = mix(0.12, 0.04, shelter);
         let relaxed_temp = self_temp + temp_flux + (ambient_c - self_temp) * relax_rate;
         st.temperature_c = clamp(relaxed_temp, -60.0, 2000.0);
 
-        // Pathogen advection / seeding / sterilization / decay
         if (params.ablate_pathogens != 0u) {
             st.pathogen_load = 0.0;
         } else {
@@ -203,10 +199,9 @@ fn ca_step_main(@builtin(global_invocation_id) gid: vec3<u32>) {
             st.flora_kcal = clamp(st.flora_kcal + growth, 0.0, max(carry_cap, st.flora_kcal));
         }
 
-        // Detritus decay
         st.detritus_mass = max(0.0, st.detritus_mass * 0.92);
 
-        // Idle pathogen update for inactive chunks
+        // inactive chunks still decay pathogen load daily
         if (cmeta.still_active == 0u) {
             if (params.ablate_pathogens != 0u) {
                 st.pathogen_load = 0.0;
@@ -215,7 +210,6 @@ fn ca_step_main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
 
-        // Compaction & roughness relaxation
         st.compaction = clamp(st.compaction * 0.96, 0.0, 1.0);
         st.surface_roughness = clamp(
             st.surface_roughness + (base.rough_target - st.surface_roughness) * 0.05,
@@ -223,7 +217,6 @@ fn ca_step_main(@builtin(global_invocation_id) gid: vec3<u32>) {
             1.0,
         );
 
-        // Per-chunk peak reduction
         let packed_pos = (ly << 16u) | lx;
         let t_ord = encode_ord_f32(st.temperature_c);
         let prev_t = atomicMax(&chunk_peaks[chunk_slot].max_temp_bits, t_ord);

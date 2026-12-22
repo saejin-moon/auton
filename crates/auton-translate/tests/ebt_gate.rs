@@ -1,7 +1,4 @@
-//! Blind Executable Behavioral Tests (EBT) for `auton-translate`.
-//!
-//! Covers public contracts specified in `specs/auton-translate/SPEC.md` and
-//! `crates/auton-translate/src/lib.rs`.
+//! ebt tests for `auton-translate`
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr};
@@ -165,10 +162,6 @@ fn make_hydrated_year(year: u32, width: u16, height: u16, agents: Vec<AgentYearR
     }
 }
 
-// ---------------------------------------------------------------------------
-// 1. Constants & Config Defaults
-// ---------------------------------------------------------------------------
-
 #[test]
 fn constants_match_locked_spec() {
     assert_eq!(XYZ_TILE_PX, 256);
@@ -208,10 +201,6 @@ fn store_and_export_config_defaults() {
     assert_eq!(ec.zstd_level, 3);
 }
 
-// ---------------------------------------------------------------------------
-// 2. Cluster
-// ---------------------------------------------------------------------------
-
 #[test]
 fn cluster_color_is_deterministic_and_in_atlas_palette() {
     let c1 = cluster_color("C-S01");
@@ -234,7 +223,7 @@ fn cluster_year_is_deterministic_and_separates_social_cliques() {
     let mut agents = Vec::new();
     let mut tom_edges = Vec::new();
 
-    // Two dense cliques of 15 agents each (IDs 1..=15 and 101..=115)
+    // two dense cliques of 15 agents each (ids 1..=15 and 101..=115)
     for i in 1u64..=15 {
         agents.push(make_agent(i, 20 + (i as u16 % 4), 20 + (i as u16 / 4), [0.1; 8], 10));
         for j in (i + 1)..=15 {
@@ -250,7 +239,7 @@ fn cluster_year_is_deterministic_and_separates_social_cliques() {
             tom_edges.push((j, i, 0.6));
         }
     }
-    // Two weak bridge edges between the cliques
+    // two weak bridge edges between the cliques
     tom_edges.push((1, 101, 0.08));
     tom_edges.push((2, 102, 0.08));
 
@@ -268,15 +257,15 @@ fn cluster_year_is_deterministic_and_separates_social_cliques() {
 #[test]
 fn cluster_year_dbscan_prevents_bridge_chaining() {
     let mut agents = Vec::new();
-    // Settlement A: 15 agents around (10, 10)
+    // settlement a: 15 agents around (10, 10)
     for i in 0u16..15 {
         agents.push(make_agent(1 + u64::from(i), 10 + (i % 4), 10 + (i / 4), [0.2; 8], 1));
     }
-    // Sparse bridge wanderers spaced 10 tiles apart
+    // sparse bridge wanderers spaced 10 tiles apart
     for i in 0u16..5 {
         agents.push(make_agent(50 + u64::from(i), 20 + i * 10, 10, [0.2; 8], 2));
     }
-    // Settlement B: 15 agents around (70, 10)
+    // settlement b: 15 agents around (70, 10)
     for i in 0u16..15 {
         agents.push(make_agent(100 + u64::from(i), 70 + (i % 4), 10 + (i / 4), [0.2; 8], 3));
     }
@@ -326,10 +315,6 @@ fn track_communities_across_years_preserves_persistent_ids() {
     assert!(y1_social[0].starts_with("C-S"));
 }
 
-// ---------------------------------------------------------------------------
-// 3. Raster & Binary Agents Stream
-// ---------------------------------------------------------------------------
-
 #[test]
 fn render_raster_caps_overview_at_512_and_scales_properly() {
     let large = make_hydrated_year(1, 1024, 1024, Vec::new());
@@ -364,11 +349,11 @@ fn render_xyz_tile_valid_and_out_of_bounds_rejection() {
     assert_eq!(ok.height, XYZ_TILE_PX);
     assert_eq!(ok.rgba.len(), (XYZ_TILE_PX * XYZ_TILE_PX * 4) as usize);
 
-    // Zoom above MAX_XYZ_ZOOM must return Err(TranslateError)
+    // zoom above max must error
     let bad_zoom = render_xyz_tile(&yr, RasterLayer::Terrain, MAX_XYZ_ZOOM + 1, 0, 0);
     assert!(matches!(bad_zoom, Err(TranslateError::TileOutOfBounds { .. })));
 
-    // tx / ty out of range for zoom level 2 (valid: 0..4)
+    // tx / ty out of range for z=2 (valid: 0..4)
     let bad_tx = render_xyz_tile(&yr, RasterLayer::Terrain, 2, 4, 0);
     assert!(matches!(bad_tx, Err(TranslateError::TileOutOfBounds { .. })));
     let bad_ty = render_xyz_tile(&yr, RasterLayer::Terrain, 2, 0, 4);
@@ -403,15 +388,10 @@ fn encode_agents_bin_uses_24_byte_stride_and_respects_bbox_and_cap() {
     assert_eq!(decoded_loco, LocoKind::Amphibious as u8);
     assert_eq!(decoded_reserved, 0);
 
-    // Cap enforcement
     let many: Vec<_> = (0..100).map(|i| make_agent(i, 5, 5, [0.0; 8], 0)).collect();
     let capped = encode_agents_bin(&many, None, 17);
     assert_eq!(capped.len(), 17 * AGENTS_BIN_RECORD_BYTES);
 }
-
-// ---------------------------------------------------------------------------
-// 4. Procedural SVGs
-// ---------------------------------------------------------------------------
 
 #[test]
 fn render_assembly_svg_emits_valid_svg() {
@@ -472,10 +452,6 @@ fn render_glyph_svg_is_deterministic_and_clamped() {
     let huge = render_glyph_svg(0x1234, 500);
     assert!(huge.contains("96"), "size_px above 96 should clamp to 96: {huge}");
 }
-
-// ---------------------------------------------------------------------------
-// 5. Translate & De-Biased Prose
-// ---------------------------------------------------------------------------
 
 #[test]
 fn format_agent_handle_and_symbol_hex() {
@@ -558,10 +534,6 @@ fn world_store_missing_archive_returns_err() {
     let res = WorldStore::open(Path::new("/nonexistent/auton_ebt_missing.sqlite"), None);
     assert!(matches!(res, Err(TranslateError::ArchiveNotFound(_))));
 }
-
-// ---------------------------------------------------------------------------
-// 6. Graphs & Compare
-// ---------------------------------------------------------------------------
 
 #[test]
 fn build_agent_network_does_not_truncate_at_legacy_400() {
@@ -670,10 +642,6 @@ fn format_repro_command_and_build_comparison() {
     assert!(diff.repro_cmd_primary.contains("--profile persistent"));
 }
 
-// ---------------------------------------------------------------------------
-// 7. Server Defaults & Router Contract
-// ---------------------------------------------------------------------------
-
 #[test]
 fn server_config_defaults_to_loopback() {
     let cfg = ServerConfig::default();
@@ -683,6 +651,6 @@ fn server_config_defaults_to_loopback() {
     assert_eq!(cfg.max_agents_bin, MAX_AGENTS_BIN_RECORDS);
     assert_eq!(cfg.max_xyz_zoom, MAX_XYZ_ZOOM);
 
-    // Compile-time check of build_router contract signature.
+    // compile-time check of build_router signature
     let _: fn(Arc<WorldStore>) -> axum::Router = build_router;
 }

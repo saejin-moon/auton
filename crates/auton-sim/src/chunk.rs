@@ -1,4 +1,4 @@
-//! Per-chunk state, adaptive decision stride, encounter interrupts, and disjoint chunk step.
+//! per-chunk state, adaptive decision stride, and disjoint chunk step
 
 use crate::{
     CALM_DECISION_STRIDE, ENCOUNTER_INTERRUPT_DIST, MAX_CHUNK_ITEMS, MAX_DECISION_STRIDE,
@@ -16,7 +16,7 @@ use auton_mind::social::{Genome64, drift_dialect};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-/// Per-chunk population and ground items (owned disjointly per chunk for safe Rayon execution).
+/// owned disjointly per chunk so rayon can step chunks in parallel
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ChunkState {
     pub chunk_idx: u32,
@@ -81,7 +81,7 @@ impl ChunkState {
             self.items.push(item);
             return;
         }
-        // Mass-conserving merge into nearest/oldest item when at cap.
+        // mass-conserving merge into oldest item when at cap
         let mut merge_idx = 0usize;
         for (i, existing) in self.items.iter().enumerate().skip(1) {
             if existing.age_ticks > self.items[merge_idx].age_ticks {
@@ -109,7 +109,6 @@ impl ChunkState {
     }
 }
 
-/// Output of processing a single chunk disjointly during Phase 1.
 #[derive(Debug, Default)]
 pub(crate) struct ChunkOutput {
     pub chunk_idx: u32,
@@ -187,7 +186,6 @@ pub(crate) fn manhattan_dist(ax: u16, ay: u16, bx: u16, by: u16) -> u16 {
     ax.abs_diff(bx).saturating_add(ay.abs_diff(by))
 }
 
-/// Safe disjoint per-chunk execution (no raw pointers, no `unsafe`, no `thread_local!`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn process_chunk(
     chunk: &mut ChunkState,
@@ -213,7 +211,7 @@ pub(crate) fn process_chunk(
         return out;
     }
 
-    // Snapshot positions before mutating so peer proximity checks are order-independent.
+    // snapshot positions first so peer checks don't depend on iteration order
     let positions: Vec<(AgentId, u16, u16, bool)> = chunk
         .hot
         .iter()
@@ -234,7 +232,6 @@ pub(crate) fn process_chunk(
         let pheno = chunk.minds[i].pheno();
         let prev_energy = chunk.hot[i].energy_kcal;
 
-        // Step 0: Vitals
         chunk.hot[i].age_ticks = chunk.hot[i].age_ticks.saturating_add(1);
         let burn = clamp_finite(pheno.basal_kcal * dt_days, 0.1, 200.0);
         let energy = clamp_finite(chunk.hot[i].energy_kcal - burn, 0.0, pheno.energy_cap.max(1000.0));
@@ -251,7 +248,6 @@ pub(crate) fn process_chunk(
         );
         chunk.hot[i].set_core_temp_c(clamp_finite(core_t, -50.0, 80.0));
 
-        // Pathogens
         if abl.ablate_pathogens {
             chunk.hot[i].set_pathogen_load(0.0);
         } else {
@@ -268,7 +264,6 @@ pub(crate) fn process_chunk(
             }
         }
 
-        // Death check
         if chunk.hot[i].energy_kcal <= 0.0 || chunk.hot[i].tissue_integrity() <= 0.0 {
             chunk.hot[i].set_alive(false);
             remove_mask[i] = true;
@@ -276,7 +271,6 @@ pub(crate) fn process_chunk(
             continue;
         }
 
-        // Step 1A: Read-only peer detection
         let ax = chunk.hot[i].x;
         let ay = chunk.hot[i].y;
         let mut nearby_peer_idx: Option<usize> = None;
@@ -287,7 +281,6 @@ pub(crate) fn process_chunk(
             }
         }
 
-        // Step 1B: Deterministic action selection honoring all 10 ablation toggles
         let mut dx = (rng.next_u32() % 3) as i32 - 1;
         let mut dy = (rng.next_u32() % 3) as i32 - 1;
         if abl.ablate_passes && dy < 0 {
@@ -305,7 +298,6 @@ pub(crate) fn process_chunk(
         let nx = (ax as i32 + dx).clamp(0, grid_w as i32 - 1) as u16;
         let ny = (ay as i32 + dy).clamp(0, grid_h as i32 - 1) as u16;
 
-        // Simple foraging recovery when moving
         if rng.gen_bool(0.45) {
             let gain = 40.0 + rng.next_f32() * 60.0;
             chunk.hot[i].energy_kcal = clamp_finite(chunk.hot[i].energy_kcal + gain, 0.0, pheno.energy_cap.max(1000.0));
@@ -313,7 +305,6 @@ pub(crate) fn process_chunk(
             chunk.hot[i].set_hydration(next_hyd);
         }
 
-        // Social interactions when peer nearby
         if let Some(pj) = nearby_peer_idx {
             if !abl.ablate_affiliation {
                 out.social_contacts = out.social_contacts.saturating_add(1);
@@ -367,18 +358,15 @@ pub(crate) fn process_chunk(
             }
         }
 
-        // Occasional scent emission
         if !abl.ablate_signals && rng.gen_bool(0.03) {
             out.scents.push((TilePos { x: nx, y: ny }, chunk.minds[i].genome.scent_signature(), 0.5));
             out.scent_emissions = out.scent_emissions.saturating_add(1);
         }
 
-        // Apply position update
         chunk.hot[i].x = nx;
         chunk.hot[i].y = ny;
         chunk.hot[i].last_vital_tick = t as u32;
 
-        // Check cross-chunk migration
         let dest_cx = (nx as usize) / CHUNK_DIM;
         let dest_cy = (ny as usize) / CHUNK_DIM;
         let dest_chunk = (dest_cy * chunks_x + dest_cx) as u32;
@@ -389,7 +377,7 @@ pub(crate) fn process_chunk(
             continue;
         }
 
-        // Interrupt-on-encounter for peers within ENCOUNTER_INTERRUPT_DIST
+        // interrupt nearby peers on encounter
         for j in 0..n {
             if j != i
                 && !remove_mask[j]
@@ -405,7 +393,6 @@ pub(crate) fn process_chunk(
             }
         }
 
-        // Compute adaptive decision stride in {6, 12, 24, 72}
         let homeo_delta = (chunk.hot[i].energy_kcal - prev_energy) / pheno.energy_cap.max(1000.0);
         let stride = adaptive_stride(
             &chunk.hot[i],
@@ -422,7 +409,7 @@ pub(crate) fn process_chunk(
         out.reschedules.push((next_wake, id));
     }
 
-    // Compact removed (dead/migrated) slots deterministically, preserving AgentId order
+    // compact dead/migrated slots while preserving agent id order
     if remove_mask.iter().any(|&r| r) {
         let mut new_hot = Vec::with_capacity(n);
         let mut new_minds = Vec::with_capacity(n);

@@ -1,5 +1,4 @@
-//! Subcommand handlers for `info`, `worldgen`, `sweep`, `view`, `soundness`,
-//! `synopsis`, `profile`, and `export`.
+//! subcommand handlers for info, worldgen, sweep, view, soundness, synopsis, profile, and export
 
 use crate::args::{
     AblationFlags, BackendArg, ExportArgs, GridSize, ProfileArg, ProfileArgs, SoundnessArgs,

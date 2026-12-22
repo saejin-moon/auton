@@ -1,7 +1,4 @@
-//! Blind EBT gate tests for `auton-gpu` (Stage 1A).
-//!
-//! Covers pure contract invariants (always run) and hardware-optional
-//! `GpuEngine` dispatch/validation tests (cleanly skip when `try_new()` returns `Ok(None)`).
+//! ebt gate tests for auton-gpu; hardware tests skip when no adapter is found
 
 use auton_core::Tick;
 use auton_gpu::{
@@ -13,7 +10,7 @@ use auton_gpu::{
 use bytemuck::{bytes_of, from_bytes};
 use std::mem::size_of;
 
-/// Standard order-preserving `f32 -> u32` encoding matching WGSL `atomicMax` peaks.
+/// matches wgsl atomicmax encoding for f32 peaks
 fn encode_ord_f32(v: f32) -> u32 {
     let bits = v.to_bits();
     if (bits & 0x8000_0000) != 0 {
@@ -133,10 +130,6 @@ fn all_ca_tiles_finite(tiles: &[CaTileState]) -> bool {
     })
 }
 
-// ---------------------------------------------------------------------------
-// 1. BackendMode::parse
-// ---------------------------------------------------------------------------
-
 #[test]
 fn backend_mode_parse_case_insensitive_and_default() {
     assert_eq!(BackendMode::default(), BackendMode::Auto);
@@ -165,24 +158,17 @@ fn backend_mode_parse_rejects_invalid_strings() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 2. should_use_gpu crossover boundaries
-// ---------------------------------------------------------------------------
-
 #[test]
 fn should_use_gpu_crossover_boundaries() {
     assert_eq!(AUTO_GPU_MIN_GRID_WIDTH, 4096);
     assert_eq!(AUTO_GPU_MIN_AGENTS, 25_000);
 
-    // Cpu is always false
     for (w, n) in [(0, 0), (4096, 0), (0, 25_000), (u16::MAX, usize::MAX)] {
         assert!(!should_use_gpu(BackendMode::Cpu, w, n));
     }
-    // Gpu is always true
     for (w, n) in [(0, 0), (1, 0), (4095, 24_999), (u16::MAX, usize::MAX)] {
         assert!(should_use_gpu(BackendMode::Gpu, w, n));
     }
-    // Auto exact boundaries
     assert!(!should_use_gpu(BackendMode::Auto, 0, 0));
     assert!(!should_use_gpu(BackendMode::Auto, 4095, 24_999));
     assert!(should_use_gpu(BackendMode::Auto, 4096, 0));
@@ -191,10 +177,6 @@ fn should_use_gpu_crossover_boundaries() {
     assert!(should_use_gpu(BackendMode::Auto, u16::MAX, 0));
     assert!(should_use_gpu(BackendMode::Auto, 0, 100_000));
 }
-
-// ---------------------------------------------------------------------------
-// 3. Byte-layout and Pod/Zeroable invariants
-// ---------------------------------------------------------------------------
 
 #[test]
 fn abi_byte_layouts_and_constants() {
@@ -210,7 +192,6 @@ fn abi_byte_layouts_and_constants() {
     assert_eq!(size_of::<GpuHotAgent>(), 64);
     assert_eq!(size_of::<AgentBodyFlags>(), 4);
 
-    // Round-trip Pod check
     let meta = CaChunkMeta::default();
     assert_eq!(*from_bytes::<CaChunkMeta>(bytes_of(&meta)), meta);
     let base = CaBaseTile::default();
@@ -222,10 +203,6 @@ fn abi_byte_layouts_and_constants() {
     let agent = GpuHotAgent::default();
     assert_eq!(*from_bytes::<GpuHotAgent>(bytes_of(&agent)), agent);
 }
-
-// ---------------------------------------------------------------------------
-// 4. CaChunkPeak::decode_max_temp_c
-// ---------------------------------------------------------------------------
 
 #[test]
 fn chunk_peak_decode_max_temp_c_handles_empty_valid_and_non_finite() {
@@ -255,10 +232,6 @@ fn chunk_peak_decode_max_temp_c_handles_empty_valid_and_non_finite() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 5. GpuHotAgent flags, finiteness, and sanitize_inplace
-// ---------------------------------------------------------------------------
-
 #[test]
 fn agent_body_flags_pack_unpack_and_mask_reserved_bits() {
     let flags = AgentBodyFlags::pack(true, false, true, true, 9, 0xAB);
@@ -270,7 +243,7 @@ fn agent_body_flags_pack_unpack_and_mask_reserved_bits() {
     assert_eq!(flags.wake_phase(), 0xAB);
     assert_eq!(flags.0 & 0xFFFF_0000, 0, "reserved upper bits must be zero");
 
-    // active_prim > 15 must be masked to 4 bits without bleeding into wake_phase
+    // active_prim > 15 must mask without spilling into wake_phase
     let masked = AgentBodyFlags::pack(false, true, false, false, 0xFF, 0x42);
     assert!(!masked.is_alive());
     assert!(masked.has_held_item());
@@ -290,7 +263,6 @@ fn gpu_hot_agent_all_fields_finite_and_sanitize_inplace() {
     let mut good = make_healthy_agent(7, 12.5, 24.0, 0, 3);
     assert!(good.all_fields_finite());
 
-    // NaN / +/-Inf detected by all_fields_finite
     for (idx, bad) in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY]
         .into_iter()
         .enumerate()
@@ -304,7 +276,6 @@ fn gpu_hot_agent_all_fields_finite_and_sanitize_inplace() {
         assert!(!a.all_fields_finite());
     }
 
-    // Zero grid dimensions rejected
     let mut bad_dim = good;
     assert!(matches!(
         bad_dim.sanitize_inplace(0, 16),
@@ -315,7 +286,6 @@ fn gpu_hot_agent_all_fields_finite_and_sanitize_inplace() {
         Err(GpuError::InvalidGridDimensions { width: 16, height: 0 })
     ));
 
-    // Sanitize NaN, +Inf, -Inf, -0.0, and out-of-bounds position
     let mut dirty = GpuHotAgent {
         x_f32: 999.0,
         y_f32: -5.0,
@@ -340,14 +310,9 @@ fn gpu_hot_agent_all_fields_finite_and_sanitize_inplace() {
     assert!(!dirty.hydration.is_sign_negative(), "-0.0 should be normalized");
     assert!(!dirty.fatigue.is_sign_negative(), "-0.0 should be normalized");
 
-    // Valid agent remains in bounds after sanitize
     good.sanitize_inplace(64, 32).expect("valid sanitize succeeds");
     assert!(good.all_fields_finite());
 }
-
-// ---------------------------------------------------------------------------
-// 6. Pure parameter validation tests
-// ---------------------------------------------------------------------------
 
 #[test]
 fn step_params_validate_rejects_invalid_values() {
@@ -420,10 +385,6 @@ fn step_params_validate_rejects_invalid_values() {
     .is_err());
 }
 
-// ---------------------------------------------------------------------------
-// 7. Hardware-optional GpuEngine::step_active_ca tests
-// ---------------------------------------------------------------------------
-
 #[test]
 fn gpu_step_active_ca_rejects_invalid_inputs_without_fallback() {
     let Some(mut engine) = try_engine_or_skip("gpu_step_active_ca_rejects_invalid_inputs") else {
@@ -434,7 +395,6 @@ fn gpu_step_active_ca_rejects_invalid_inputs_without_fallback() {
     let mut out = vec![CaTileState::default(); CHUNK_TILES];
     let params = valid_ca_params(true, true);
 
-    // Mismatched slice lengths
     assert!(engine
         .step_active_ca(&params, &[meta], &base[..CHUNK_TILES - 1], &state, &mut out)
         .is_err());
@@ -445,7 +405,6 @@ fn gpu_step_active_ca_rejects_invalid_inputs_without_fallback() {
         .step_active_ca(&params, &[meta], &base, &state, &mut out[..10])
         .is_err());
 
-    // Neighbor slot out of bounds (chunk_count == 1, nb_e == 1)
     let mut bad_meta = meta;
     bad_meta.nb_e = 1;
     assert!(matches!(
@@ -457,7 +416,6 @@ fn gpu_step_active_ca_rejects_invalid_inputs_without_fallback() {
         })
     ));
 
-    // Non-finite seasonal temperature offset
     let bad_params = CaStepParams {
         seasonal_temp_offset_c: f32::NAN,
         ..params
@@ -466,14 +424,12 @@ fn gpu_step_active_ca_rejects_invalid_inputs_without_fallback() {
         .step_active_ca(&bad_params, &[meta], &base, &state, &mut out)
         .is_err());
 
-    // Non-finite tile input
     let mut bad_state = state.clone();
     bad_state[0].temperature_c = f32::NAN;
     assert!(engine
         .step_active_ca(&params, &[meta], &base, &bad_state, &mut out)
         .is_err());
 
-    // Empty slice batch rejected (no silent CPU fallback)
     let mut empty_out = Vec::new();
     assert!(engine
         .step_active_ca(&params, &[], &[], &[], &mut empty_out)
@@ -487,7 +443,7 @@ fn gpu_step_active_ca_executes_valid_stencil_and_day_peaks() {
     };
 
     let (meta, base, mut state) = make_flat_chunk(50.0, 20.0);
-    // Hot spot inside chunk to verify stencil diffusion and peak detection.
+    // single hot tile to check diffusion and peak tracking
     let hot_idx = 16 * CHUNK_DIM + 16;
     state[hot_idx].temperature_c = 120.0;
 
@@ -508,10 +464,6 @@ fn gpu_step_active_ca_executes_valid_stencil_and_day_peaks() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// 8. Hardware-optional GpuEngine::step_agent_bodies tests
-// ---------------------------------------------------------------------------
-
 #[test]
 fn gpu_step_agent_bodies_rejects_invalid_params_and_inputs() {
     let Some(mut engine) = try_engine_or_skip("gpu_step_agent_bodies_rejects_invalid") else {
@@ -530,7 +482,6 @@ fn gpu_step_agent_bodies_rejects_invalid_params_and_inputs() {
     let mut agents = vec![make_healthy_agent(0, 10.0, 10.0, 0, 0)];
     let mut wakes = Vec::new();
 
-    // 0x0 / 0-width / 0-height dimensions
     assert!(engine
         .step_agent_bodies(&AgentStepParams { width: 0, height: 0, ..valid }, &mut agents, &mut wakes)
         .is_err());
@@ -541,12 +492,10 @@ fn gpu_step_agent_bodies_rejects_invalid_params_and_inputs() {
         .step_agent_bodies(&AgentStepParams { height: 0, ..valid }, &mut agents, &mut wakes)
         .is_err());
 
-    // wake_period == 0
     assert!(engine
         .step_agent_bodies(&AgentStepParams { wake_period: 0, ..valid }, &mut agents, &mut wakes)
         .is_err());
 
-    // Non-finite scalar params
     assert!(engine
         .step_agent_bodies(&AgentStepParams { dt_days: f32::NAN, ..valid }, &mut agents, &mut wakes)
         .is_err());
@@ -564,7 +513,6 @@ fn gpu_step_agent_bodies_rejects_invalid_params_and_inputs() {
         .step_agent_bodies(&AgentStepParams { dt_days: -1.0, ..valid }, &mut agents, &mut wakes)
         .is_err());
 
-    // Non-finite agent input field
     let mut bad_agents = vec![make_healthy_agent(0, 10.0, 10.0, 0, 0)];
     bad_agents[0].energy_kcal = f32::NAN;
     assert!(engine
@@ -581,19 +529,16 @@ fn gpu_step_agent_bodies_executes_and_emits_crisis_and_periodic_wakes() {
     let wake_period = 10u32;
     let tick_lo = 10u32;
 
-    // 0: healthy, wake_phase=1 -> (10 + 1) % 10 != 0 -> should NOT wake
+    // 0: quiet, 1: periodic, 2: crisis (low energy), 3: dead on entry (integrity 0)
     let healthy_quiet = make_healthy_agent(0, 10.0, 10.0, 0, 1);
-    // 1: healthy, wake_phase=0 -> (10 + 0) % 10 == 0 -> periodic wake
     let healthy_periodic = make_healthy_agent(1, 20.0, 20.0, 0, 0);
-    // 2: crisis (low energy < 0.32 * cap) -> crisis wake
     let mut crisis = make_healthy_agent(2, 30.0, 30.0, 0, 3);
     crisis.energy_kcal = 100.0;
-    // 3: dead on integrity <= 0.0 -> clears alive bit and wakes once
     let mut dying = make_healthy_agent(3, 40.0, 40.0, 0, 5);
     dying.integrity = 0.0;
 
     let mut agents = vec![healthy_quiet, healthy_periodic, crisis, dying];
-    // Pre-populate wake_out to ensure it is cleared on entry.
+    // pre-filled to verify wake_out is cleared on entry
     let mut wake_out = vec![9999, 8888];
 
     let params = AgentStepParams {

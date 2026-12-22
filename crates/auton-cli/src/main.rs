@@ -1,8 +1,4 @@
-//! `auton` CLI binary (`auton-cli`).
-//!
-//! Clean-slate implementation adhering to `specs/auton-cli/SPEC.md`:
-//! typed CLI enums, validated newtypes, deterministic error-to-exit-code mapping,
-//! atomic summary writes, safe hash prefix formatting, and zero `unsafe` code.
+//! `auton` cli binary
 
 mod args;
 mod batch;
@@ -24,7 +20,6 @@ use clap::Parser;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-/// Executes the parsed CLI contract and returns a typed result.
 pub fn run(cli: Cli) -> Result<(), CliError> {
     let uses_rayon = matches!(
         cli.command,

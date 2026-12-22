@@ -1,11 +1,11 @@
-//! Geological stratum mineral definitions, stoichiometry, and vertical strata synthesis.
+//! stratum minerals, stoichiometry, vertical strata synthesis
 
 use crate::types::{Biome, Lithology, STRATA_LAYER_COUNT, WorldgenError};
 use auton_ca::{BondPhase, Element, MatterComp};
 use auton_core::rng::quick_hash;
 use serde::{Deserialize, Serialize};
 
-/// The 24 geological stratum minerals spanning all 24 simulation elements.
+/// 24 stratum minerals spanning all 24 sim elements
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum StratumMineral {
@@ -36,7 +36,6 @@ pub enum StratumMineral {
 }
 
 impl StratumMineral {
-    /// Strict conversion from raw `u8`; returns `None` outside `0..=23`.
     pub fn try_from_u8(v: u8) -> Option<Self> {
         match v {
             0 => Some(Self::SoilAlluvium),
@@ -67,15 +66,12 @@ impl StratumMineral {
         }
     }
 
-    /// Converts `grams` of this mineral into a stoichiometric [`MatterComp`].
     pub fn to_matter_comp(self, grams: f32) -> Result<MatterComp, WorldgenError> {
         stratum_to_matter_comp(self, grams)
     }
 }
 
-/// Converts `grams` of a [`StratumMineral`] into its elemental [`MatterComp`].
-///
-/// Rejects non-finite or `<= 0.0` `grams` with [`WorldgenError::InvalidGrams`].
+/// rejects non-finite or `<= 0` `grams`
 pub fn stratum_to_matter_comp(
     mineral: StratumMineral,
     grams: f32,
@@ -391,7 +387,7 @@ pub(crate) fn generate_strata_column(
         return s;
     }
 
-    // Surface / near-surface layers
+    // surface / near-surface
     s[0] = match biome {
         Biome::AridBarrens => StratumMineral::QuartzSilica as u8,
         Biome::WetlandBasin => StratumMineral::Clay as u8,
@@ -415,7 +411,7 @@ pub(crate) fn generate_strata_column(
         StratumMineral::SoilAlluvium as u8
     };
 
-    // Sedimentary / intermediate strata
+    // sedimentary / intermediate
     s[2] = match lith {
         Lithology::Limestone => {
             if r1 < 0.35 {
@@ -449,7 +445,7 @@ pub(crate) fn generate_strata_column(
         Lithology::Metamorphic => StratumMineral::QuartzSilica as u8,
     };
 
-    // Deep sedimentary / evaporite / hydrocarbon layer
+    // deep sedimentary / evaporite / hydrocarbon
     s[3] = if r2 < 0.22 {
         match lith {
             Lithology::Limestone => StratumMineral::LeadSilver as u8,
@@ -465,7 +461,7 @@ pub(crate) fn generate_strata_column(
         StratumMineral::Bedrock as u8
     };
 
-    // Fault-gated ore suites
+    // fault-gated ore suites
     if has_ore_fault || elev_m > 340.0 {
         let ore_pick = ((h1 >> 20) as usize) % 6;
         s[4] = match (lith, ore_pick) {

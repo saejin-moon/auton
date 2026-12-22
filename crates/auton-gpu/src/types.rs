@@ -1,76 +1,58 @@
-//! Public data types, constants, bitflags, and validation helpers for `auton-gpu`.
+//! public types, constants, flags, and validation for auton-gpu
 
 use auton_core::Tick;
 use bytemuck::{Pod, Zeroable};
 use std::fmt;
 use std::mem::size_of;
 
-/// Tiles along one edge of a CA chunk.
 pub const CHUNK_DIM: usize = 32;
-/// Total tiles per CA chunk (`32 * 32`).
 pub const CHUNK_TILES: usize = CHUNK_DIM * CHUNK_DIM;
-/// Minimum grid width at which `BackendMode::Auto` selects GPU execution.
+/// auto mode switches to gpu at or above this grid width
 pub const AUTO_GPU_MIN_GRID_WIDTH: u16 = 4096;
-/// Minimum agent count at which `BackendMode::Auto` selects GPU execution.
+/// auto mode switches to gpu at or above this agent count
 pub const AUTO_GPU_MIN_AGENTS: usize = 25_000;
-/// Exact byte size of [`GpuHotAgent`].
 pub const GPU_HOT_AGENT_SIZE: usize = 64;
-/// Sentinel value in [`CaChunkMeta`] indicating no neighboring active chunk.
+/// sentinel for no active neighbor chunk in [`CaChunkMeta`]
 pub const NO_NEIGHBOR_SLOT: u32 = u32::MAX;
 
-/// Typed errors returned by `auton-gpu` boundary operations.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GpuError {
-    /// Unrecognized backend mode string passed to [`BackendMode::parse`].
     InvalidBackendMode { value: String },
-    /// Adapter discovery failed due to a backend error (distinct from `Ok(None)`).
+    /// distinct from Ok(None) (no hardware adapter found)
     AdapterRequestFailed(String),
-    /// Logical device creation failed.
     DeviceRequestFailed(String),
-    /// WGSL shader validation or pipeline creation failed.
     ShaderValidationFailed(String),
-    /// Requested buffer exceeds adapter binding or total buffer size limits.
     BufferLimitExceeded {
         label: &'static str,
         required_bytes: u64,
         max_bytes: u64,
     },
-    /// Dispatch workgroup count exceeds adapter limit for a dimension.
     WorkgroupLimitExceeded {
         label: &'static str,
         requested: u32,
         max: u32,
     },
-    /// Chunk count cannot be represented as `u32` or byte size overflows `u64`.
+    /// overflows u32 count or u64 byte size
     ChunkCountOverflow { count: usize },
-    /// Agent count cannot be represented as `u32` or byte size overflows `u64`.
+    /// overflows u32 count or u64 byte size
     AgentCountOverflow { count: usize },
-    /// CA input slice lengths are inconsistent with `chunk_count * CHUNK_TILES`.
     MismatchedCaSlices {
         chunks: usize,
         base_tiles: usize,
         ca_in: usize,
         ca_out: usize,
     },
-    /// Chunk neighbor slot references an out-of-range chunk index.
     InvalidNeighborSlot {
         chunk_slot: u32,
         neighbor_slot: u32,
         chunk_count: u32,
     },
-    /// Grid dimension must be `>= 1` along both axes.
     InvalidGridDimensions { width: u32, height: u32 },
-    /// Scalar simulation parameter is out of range or non-finite.
     InvalidStepParam { name: &'static str, value: f32 },
-    /// `wake_period` must be `>= 1`.
     InvalidWakePeriod { wake_period: u32 },
-    /// Non-finite value detected in a required finite input field.
     NonFiniteInput { field: &'static str },
-    /// Mapping a GPU readback buffer failed.
     BufferMapFailed { label: &'static str, reason: String },
-    /// Polling the GPU device returned an error (e.g., device lost).
     DevicePollFailed(String),
-    /// Internal persistent buffer was not allocated prior to dispatch.
     InternalBufferUninitialized { label: &'static str },
 }
 
@@ -147,20 +129,17 @@ impl fmt::Display for GpuError {
 
 impl std::error::Error for GpuError {}
 
-/// Execution backend selection policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BackendMode {
-    /// Select GPU when grid width or agent count crosses the PCIe crossover threshold.
     #[default]
     Auto,
-    /// Always execute on CPU.
     Cpu,
-    /// Request GPU execution (caller decides policy if [`crate::GpuEngine::try_new`] returns `Ok(None)`).
+    /// caller decides fallback if [`crate::GpuEngine::try_new`] returns Ok(None)
     Gpu,
 }
 
 impl BackendMode {
-    /// Parse `"auto" | "cpu" | "gpu"` (ASCII case-insensitive).
+    /// parses "auto" | "cpu" | "gpu", ascii case-insensitive
     pub fn parse(s: &str) -> Result<Self, GpuError> {
         if s.eq_ignore_ascii_case("auto") {
             Ok(Self::Auto)
@@ -176,8 +155,7 @@ impl BackendMode {
     }
 }
 
-/// CPU/GPU crossover tuned against discrete PCIe readback latency
-/// (`grid_width >= 4096` or `agents >= 25_000` in [`BackendMode::Auto`]).
+/// tuned against pcie readback latency for auto mode
 #[inline]
 pub fn should_use_gpu(mode: BackendMode, grid_width: u16, agents: usize) -> bool {
     match mode {
@@ -187,7 +165,6 @@ pub fn should_use_gpu(mode: BackendMode, grid_width: u16, agents: usize) -> bool
     }
 }
 
-/// Adapter limits and metadata captured when creating a [`crate::GpuEngine`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GpuCapabilities {
     pub adapter_name: String,
@@ -197,7 +174,6 @@ pub struct GpuCapabilities {
     pub is_software_adapter: bool,
 }
 
-/// Scalar dispatch parameters for the CA compute pass.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CaStepParams {
     pub tick: Tick,
@@ -208,7 +184,6 @@ pub struct CaStepParams {
 }
 
 impl CaStepParams {
-    /// Validate that scalar parameters are finite and consistent.
     pub fn validate(&self) -> Result<(), GpuError> {
         if !self.seasonal_temp_offset_c.is_finite() {
             return Err(GpuError::NonFiniteInput {
@@ -219,7 +194,7 @@ impl CaStepParams {
     }
 }
 
-/// 32-byte per-chunk metadata uploaded to `ca_step.wgsl` (`@binding(1)`).
+/// binding(1) in ca_step.wgsl
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable, PartialEq)]
 pub struct CaChunkMeta {
@@ -235,7 +210,7 @@ pub struct CaChunkMeta {
 
 const _: () = assert!(size_of::<CaChunkMeta>() == 32);
 
-/// 32-byte static base terrain tile uploaded to `ca_step.wgsl` (`@binding(2)`).
+/// binding(2) in ca_step.wgsl
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable, PartialEq)]
 pub struct CaBaseTile {
@@ -251,7 +226,7 @@ pub struct CaBaseTile {
 
 const _: () = assert!(size_of::<CaBaseTile>() == 32);
 
-/// 48-byte dynamic CA tile state for `ca_step.wgsl` (`@binding(3)` / `@binding(4)`).
+/// binding(3)/binding(4) in ca_step.wgsl
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable, PartialEq)]
 pub struct CaTileState {
@@ -271,7 +246,7 @@ pub struct CaTileState {
 
 const _: () = assert!(size_of::<CaTileState>() == 48);
 
-/// 16-byte raw per-chunk peak reduction emitted by `ca_step.wgsl` (`@binding(5)`).
+/// binding(5) in ca_step.wgsl
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable, PartialEq, Eq)]
 pub struct CaChunkPeak {
@@ -297,14 +272,12 @@ pub(crate) fn decode_ord_f32(ord: u32) -> Option<f32> {
 }
 
 impl CaChunkPeak {
-    /// Decode the sortable `u32` temperature key into `Option<f32>`,
-    /// returning `None` when no sample was recorded (`0`) or the decoded value is non-finite.
+    /// 0 means no sample recorded; non-finite values return None
     pub fn decode_max_temp_c(&self) -> Option<f32> {
         decode_ord_f32(self.max_temp_bits)
     }
 }
 
-/// Reduced global peaks returned by [`crate::GpuEngine::step_active_ca`].
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CaStepOutput {
     pub max_temp_c: f32,
@@ -314,7 +287,7 @@ pub struct CaStepOutput {
     pub has_day_peaks: bool,
 }
 
-/// Typed wrapper around the packed `flags_stride` bitfield in [`GpuHotAgent`].
+/// packed flags_stride bitfield in [`GpuHotAgent`]
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub struct AgentBodyFlags(pub u32);
@@ -329,7 +302,7 @@ impl AgentBodyFlags {
     pub const WAKE_PHASE_SHIFT: u32 = 8;
     pub const WAKE_PHASE_MASK: u32 = 0xFF;
 
-    /// Pack typed flags into `u32`, clearing reserved upper bits `[16..32]`.
+    /// clears reserved upper bits [16..32]
     pub fn pack(
         alive: bool,
         held_item: bool,
@@ -381,7 +354,6 @@ impl AgentBodyFlags {
     }
 }
 
-/// 64-byte GPU-resident agent vital and spatial reactive body record.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable, PartialEq)]
 pub struct GpuHotAgent {
@@ -417,17 +389,14 @@ fn sanitize_finite(v: f32, fallback: f32) -> f32 {
 }
 
 impl GpuHotAgent {
-    /// Return typed bitflags for this record.
     pub fn flags(&self) -> AgentBodyFlags {
         AgentBodyFlags(self.flags_stride)
     }
 
-    /// Update packed bitflags for this record.
     pub fn set_flags(&mut self, flags: AgentBodyFlags) {
         self.flags_stride = flags.0;
     }
 
-    /// Return `true` if all floating-point fields in this record are finite.
     pub fn all_fields_finite(&self) -> bool {
         self.x_f32.is_finite()
             && self.y_f32.is_finite()
@@ -444,7 +413,7 @@ impl GpuHotAgent {
             && self.fatigue.is_finite()
     }
 
-    /// Clamp position to `[0, width - 1] x [0, height - 1]` and ensure finite vitals.
+    /// clamps pos to [0, width-1] x [0, height-1] and replaces non-finite vitals with 0
     pub fn sanitize_inplace(&mut self, width: u16, height: u16) -> Result<(), GpuError> {
         if width == 0 || height == 0 {
             return Err(GpuError::InvalidGridDimensions {
@@ -471,7 +440,6 @@ impl GpuHotAgent {
     }
 }
 
-/// Scalar dispatch parameters for `agent_body.wgsl`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AgentStepParams {
     pub tick_lo: u32,
@@ -484,7 +452,6 @@ pub struct AgentStepParams {
 }
 
 impl AgentStepParams {
-    /// Validate grid dimensions (`>= 1`), `wake_period >= 1`, and finite non-negative scalars.
     pub fn validate(&self) -> Result<(), GpuError> {
         if self.width == 0 || self.height == 0 {
             return Err(GpuError::InvalidGridDimensions {

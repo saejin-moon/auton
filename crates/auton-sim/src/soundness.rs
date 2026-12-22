@@ -1,4 +1,4 @@
-//! Per-mechanic soundness verification suite (zero global temp-file races).
+//! per-mechanic soundness suite
 
 use crate::archive::{decode_keyframe_zst_inner, encode_keyframe_zst_inner};
 use crate::world::WorldSimInner;
@@ -25,7 +25,7 @@ fn run_for_ticks(
 pub fn run_soundness_suite_inner(size: u32, agents: usize) -> Result<SoundnessReport, SimError> {
     let mut checks: Vec<SoundnessCheck> = Vec::new();
 
-    // 1. Determinism: 1-thread vs forced-Rayon vs Zstd snapshot reload (480 + 200 ticks)
+    // 1-thread vs forced-rayon vs zstd reload (480 + 200 ticks)
     let det_cfg = ProfileConfig::research_default(0x500D_0001, size);
     let mut seq = WorldSimInner::new(det_cfg.clone(), agents)?;
     let mut par = WorldSimInner::new(det_cfg, agents)?;
@@ -70,7 +70,6 @@ pub fn run_soundness_suite_inner(size: u32, agents: usize) -> Result<SoundnessRe
         },
     });
 
-    // 2. Strict finiteness
     let finite_res = seq.verify_all_finite();
     checks.push(SoundnessCheck {
         name: "strict_finiteness",
@@ -81,7 +80,6 @@ pub fn run_soundness_suite_inner(size: u32, agents: usize) -> Result<SoundnessRe
         },
     });
 
-    // 3. Bounded generational slot reuse
     let m_seq = seq.collect_metrics()?;
     let slot_ok = m_seq.agent_slot_pool_len <= m_seq.max_population.saturating_add(64);
     checks.push(SoundnessCheck {
@@ -93,7 +91,7 @@ pub fn run_soundness_suite_inner(size: u32, agents: usize) -> Result<SoundnessRe
         ),
     });
 
-    // 4. All 10 ablation causality checks (90 sim-days = 12,960 ticks)
+    // all 10 ablation causality checks (90 sim-days)
     let abl_ticks = 90u64 * auton_core::TICKS_PER_DAY;
     let base_cfg = ProfileConfig::research_default(0xAB1A_7100, size);
     let base_sim = run_for_ticks(base_cfg.clone(), agents, abl_ticks, false)?;

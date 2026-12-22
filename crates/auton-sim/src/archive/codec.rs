@@ -1,4 +1,4 @@
-//! Framed Zstd/BLAKE3 codec and content-addressed shard encoding/decoding.
+//! framed zstd/blake3 codec and shard encoding/decoding
 
 use crate::world::WorldSimInner;
 use crate::{
@@ -12,7 +12,7 @@ pub(crate) const KEYFRAME_MAGIC: [u8; 8] = *b"AUTONKF1";
 pub(crate) const HEADER_MAGIC: [u8; 8] = *b"AUTONHD1";
 pub(crate) const SHARD_MAGIC: [u8; 8] = *b"AUTONSH1";
 
-pub(crate) const FRAME_HEADER_LEN: usize = 8 + 4 + 32; // magic + schema_version (LE u32) + blake3 (32B)
+pub(crate) const FRAME_HEADER_LEN: usize = 8 + 4 + 32; // magic + schema_version + blake3
 
 pub(crate) fn encode_framed_zst<T: Serialize>(
     magic: [u8; 8],
@@ -181,7 +181,7 @@ pub(crate) fn decode_shard_raw(
     Ok(raw)
 }
 
-/// Retains latest I-frame raw shard bytes for Zstd dictionary P-frame encoding and BLAKE3 dedup.
+/// keeps latest i-frame raw shard bytes for zstd dict p-frames and blake3 dedup
 #[derive(Debug, Clone)]
 pub struct IframeStateInner {
     pub interval: u32,

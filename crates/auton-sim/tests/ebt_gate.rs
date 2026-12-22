@@ -1,7 +1,4 @@
-//! Blind Stage 1A EBT gate tests for `auton-sim`.
-//!
-//! Written strictly against `specs/auton-sim/SPEC.md` and `crates/auton-sim/src/lib.rs`
-//! public contracts without reading legacy reference or sibling crate implementations.
+//! ebt gate tests for auton-sim
 
 use auton_core::{AgentMarker, GenId, ProfileConfig, Tick};
 use auton_sim::{
@@ -19,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Unique per-test temporary directory with explicit cleanup and `Drop` safety net.
+/// unique temp dir with explicit cleanup and drop fallback
 struct TempDirGuard {
     path: PathBuf,
     cleaned: bool,
@@ -84,10 +81,6 @@ fn sample_peaks() -> YearlyPeakTelemetry {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 1. Public contract constants
-// ---------------------------------------------------------------------------
-
 #[test]
 fn contract_constants_match_spec() {
     assert_eq!(CHUNKS_PER_SHARD, 64);
@@ -103,10 +96,6 @@ fn contract_constants_match_spec() {
     assert_eq!(CALM_DECISION_STRIDE, 24);
     assert_eq!(MAX_DECISION_STRIDE, 72);
 }
-
-// ---------------------------------------------------------------------------
-// 2. WorldSim construction, stepping, finiteness, and determinism
-// ---------------------------------------------------------------------------
 
 #[test]
 fn world_sim_rejects_invalid_grid_dimensions() {
@@ -180,10 +169,6 @@ fn world_sim_step_tick_finite_and_deterministic() {
     assert_eq!(summary.population, sim_a.population());
 }
 
-// ---------------------------------------------------------------------------
-// 3. Sequential vs forced-Rayon bit-exact BLAKE3 hash equality
-// ---------------------------------------------------------------------------
-
 #[test]
 fn sequential_vs_forced_rayon_hash_bit_exact() {
     let cfg = small_valid_config(0x5E0_2A70, 128, 128);
@@ -219,13 +204,9 @@ fn sequential_vs_forced_rayon_hash_bit_exact() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// 4. Adaptive encounter wakeup (t + 1 interrupt on proximity)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn adaptive_encounter_wakeup_stays_deterministic_and_active() {
-    // Dense 32x32 single-chunk world guarantees agents start well within ENCOUNTER_INTERRUPT_DIST (8).
+    // 32x32 single chunk keeps agents within encounter interrupt distance
     let cfg = small_valid_config(0xE4C0_47E2, 32, 32);
     let mut sim_seq = WorldSim::new(cfg.clone(), 16).expect("create encounter sim_seq");
     let mut sim_par = WorldSim::new(cfg, 16).expect("create encounter sim_par");
@@ -258,10 +239,6 @@ fn adaptive_encounter_wakeup_stays_deterministic_and_active() {
     sim_seq.verify_all_finite().expect("encounter sim finite");
 }
 
-// ---------------------------------------------------------------------------
-// 5. Keyframe Zstd framing codec roundtrip & ArchiveLimits rejection
-// ---------------------------------------------------------------------------
-
 #[test]
 fn encode_decode_keyframe_zst_roundtrip_and_limits() {
     let cfg = small_valid_config(0xC0DE_C001, 64, 64);
@@ -277,7 +254,6 @@ fn encode_decode_keyframe_zst_roundtrip_and_limits() {
     assert_eq!(decoded.grid_height, kf.grid_height);
     assert_eq!(decoded.payload, kf.payload);
 
-    // Oversized decompression limit must be rejected.
     let tiny_limit = ArchiveLimits {
         max_decompressed_bytes: 1,
     };
@@ -287,7 +263,6 @@ fn encode_decode_keyframe_zst_roundtrip_and_limits() {
         Ok(_) => panic!("expected limit rejection"),
     }
 
-    // Wrong magic header must be rejected.
     let mut bad_magic = encoded.clone();
     bad_magic[0] ^= 0xFF;
     match decode_keyframe_zst(&bad_magic, ArchiveLimits::default()) {
@@ -296,7 +271,6 @@ fn encode_decode_keyframe_zst_roundtrip_and_limits() {
         Ok(_) => panic!("expected invalid magic rejection"),
     }
 
-    // Corrupt payload byte must fail checksum/codec verification.
     let mut corrupted = encoded.clone();
     let last = corrupted.len() - 1;
     corrupted[last] ^= 0x01;
@@ -306,7 +280,6 @@ fn encode_decode_keyframe_zst_roundtrip_and_limits() {
         Ok(_) => panic!("expected corrupt payload rejection"),
     }
 
-    // Trailing byte appended after valid stream must be rejected.
     let mut trailing = encoded;
     trailing.push(0xAA);
     match decode_keyframe_zst(&trailing, ArchiveLimits::default()) {
@@ -319,10 +292,6 @@ fn encode_decode_keyframe_zst_roundtrip_and_limits() {
         Ok(_) => panic!("expected trailing byte rejection"),
     }
 }
-
-// ---------------------------------------------------------------------------
-// 6. WorldArchive & AsyncArchiveWriter roundtrip, reopen, resume, errors
-// ---------------------------------------------------------------------------
 
 #[test]
 fn world_archive_roundtrip_reopen_resume_and_errors() {
@@ -377,13 +346,11 @@ fn world_archive_roundtrip_reopen_resume_and_errors() {
         arch.finalize().expect("finalize archive");
     }
 
-    // finalize() must checkpoint WAL and remove -wal sidecar.
     assert!(
         !db_path.with_extension("sqlite-wal").exists(),
         "finalize() must leave no -wal sidecar"
     );
 
-    // Reopen read-only and verify all stored records.
     {
         let ro = WorldArchive::open_readonly(&db_path).expect("open readonly");
         let read_meta = ro.read_meta().expect("read meta");
@@ -409,7 +376,6 @@ fn world_archive_roundtrip_reopen_resume_and_errors() {
         assert_eq!(ckpt.unwrap().0, sim.tick().get());
     }
 
-    // Reopen for resume and confirm bit-exact state hash recovery.
     {
         let res_arch = WorldArchive::open_for_resume(&db_path).expect("open for resume");
         let (mut resumed, _year, _tick, _mid_year) =
@@ -431,7 +397,6 @@ fn world_archive_roundtrip_reopen_resume_and_errors() {
         );
     }
 
-    // Corrupt schema_version directly in SQLite and verify typed UnsupportedSchemaVersion error.
     {
         let conn = rusqlite::Connection::open(&db_path).expect("open sqlite for schema tamper");
         conn.execute(
@@ -499,10 +464,6 @@ fn async_archive_writer_roundtrip() {
     tmp.cleanup();
 }
 
-// ---------------------------------------------------------------------------
-// 7. ProvenanceRing bounded RAM, ChronicleDb spill & reopen, spill_drops()
-// ---------------------------------------------------------------------------
-
 #[test]
 fn provenance_ring_bounded_ram_spill_reopen_and_drops() {
     let tmp = TempDirGuard::new("prov_ring");
@@ -530,7 +491,6 @@ fn provenance_ring_bounded_ram_spill_reopen_and_drops() {
         ring.flush_all().expect("flush_all to chronicle db");
     }
 
-    // Reopen ChronicleDb and verify all spilled + flushed edges persisted.
     let reopened = ChronicleDb::open(&db_path).expect("reopen chronicle db");
     assert_eq!(
         reopened.count_edges().expect("count edges"),
@@ -539,7 +499,6 @@ fn provenance_ring_bounded_ram_spill_reopen_and_drops() {
     );
     drop(reopened);
 
-    // Verify with_start_id and in-memory drain behavior without DB.
     let mut mem_ring = ProvenanceRing::with_start_id(16, None, 100);
     for i in 0..40u64 {
         let id = mem_ring
@@ -554,10 +513,6 @@ fn provenance_ring_bounded_ram_spill_reopen_and_drops() {
 
     tmp.cleanup();
 }
-
-// ---------------------------------------------------------------------------
-// 8. run_sweep_to_archive_opts resume continuity
-// ---------------------------------------------------------------------------
 
 #[test]
 fn run_sweep_to_archive_opts_resume_continuity() {
@@ -614,10 +569,6 @@ fn run_sweep_to_archive_opts_resume_continuity() {
 
     tmp.cleanup();
 }
-
-// ---------------------------------------------------------------------------
-// 9. Full soundness suite (slow 90-day 10-ablation sweep; ignored by default)
-// ---------------------------------------------------------------------------
 
 #[test]
 #[ignore = "slow full soundness suite (90-day 10-ablation sweep); run with --ignored"]

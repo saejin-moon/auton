@@ -1,10 +1,4 @@
-//! Stage 1B Blind Property-Based Test Gate for `auton-ca`.
-//!
-//! Encodes specification invariants from `specs/auton-ca/SPEC.md` and the
-//! locked public facade in `crates/auton-ca/src/lib.rs`.
-//!
-//! RNG Isolation Rule: every comparative branch creates a fresh `DetRng` from
-//! the same seed rather than sharing a mutable RNG handle.
+//! property-based tests for auton-ca; comparative branches use fresh rng per seed
 
 use auton_ca::assembly::{
     AssemblyEnv, AssemblyError, AssemblyId, AssemblyNode, JointKind, MAX_ASSEMBLY_JOINTS,
@@ -20,10 +14,6 @@ use auton_ca::grid::{BaseTileStrata, CHUNK_DIM, ChunkCoord, DirtySparseGrid, Til
 use auton_ca::hpa::{AStarScratch, PassabilitySpec, PortalError, PortalGraph};
 use auton_core::{DetRng, Tick};
 use proptest::prelude::*;
-
-// ---------------------------------------------------------------------------
-// Strategies
-// ---------------------------------------------------------------------------
 
 fn arb_bond_phase() -> impl Strategy<Value = BondPhase> {
     prop_oneof![
@@ -227,10 +217,6 @@ fn element_from_id(id: u8) -> Element {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 1. element invariants
-// ---------------------------------------------------------------------------
-
 proptest! {
     #[test]
     fn element_masses_non_negative_finite(comp in arb_valid_matter_comp()) {
@@ -269,7 +255,7 @@ proptest! {
                 prop_assert!((after_el - (before_el + delta_g)).abs() <= tol);
             }
             Err(ElementError::SlotTableFull) | Err(ElementError::NonFiniteAmount) => {
-                // Rejected addition must leave existing composition intact.
+                // rejected add leaves existing composition intact
                 prop_assert_eq!(comp, initial);
             }
             Err(ElementError::InvalidElementId { .. }) => {
@@ -415,10 +401,6 @@ proptest! {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 2. geometry invariants
-// ---------------------------------------------------------------------------
-
 proptest! {
     #[test]
     fn geometry_kinematic_force_finite_non_negative_under_adversarial_forces(
@@ -515,14 +497,10 @@ proptest! {
         let _alive = mark.step_weathering(moisture, dt_days);
         let after = mark.intensity();
         prop_assert!(after.is_finite() && (0.0..=1.0).contains(&after));
-        // Marks must never resurrect under weathering (including NaN or negative dt_days).
+        // marks never resurrect under weathering (including nan / negative dt)
         prop_assert!(after <= before + 1e-5, "mark resurrected: before={before}, after={after}");
     }
 }
-
-// ---------------------------------------------------------------------------
-// 3. ecology invariants
-// ---------------------------------------------------------------------------
 
 proptest! {
     #[test]
@@ -541,7 +519,6 @@ proptest! {
             r_b + 1e-6 >= r_a,
             "pathogen_exposure_risk not monotonic: load_a={load_a} -> {r_a}, load_b={load_b} -> {r_b}"
         );
-        // Ablation always yields 0.0.
         prop_assert_eq!(pathogen_exposure_risk(load_b, immune, true), 0.0);
     }
 
@@ -614,10 +591,6 @@ proptest! {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// 4. assembly invariants
-// ---------------------------------------------------------------------------
 
 proptest! {
     #[test]
@@ -765,10 +738,6 @@ proptest! {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 5. grid invariants
-// ---------------------------------------------------------------------------
-
 proptest! {
     #[test]
     fn grid_base_tile_strata_round_trip_bounds(
@@ -832,7 +801,6 @@ proptest! {
             chunk.hot.temperature_c[0] = temp_c;
             chunk.hot.pathogen_load[0] = pathogen;
         }
-        // Choose an hour or day boundary tick via public Tick API.
         let tick = if hour_step {
             Tick::new(60)
         } else {
@@ -855,7 +823,6 @@ proptest! {
                 }
             }
         }
-        // Ensure out-of-bounds mark addition is rejected and never corrupts validate().
         let bad_mark = PhysicalMark::create(999, 999, 42, 3.0);
         prop_assert!(grid.add_physical_mark(bad_mark).is_err());
         prop_assert!(grid.validate().is_ok());
@@ -876,10 +843,6 @@ proptest! {
         prop_assert!(grid2.validate().is_err());
     }
 }
-
-// ---------------------------------------------------------------------------
-// 6. hpa invariants
-// ---------------------------------------------------------------------------
 
 proptest! {
     #[test]

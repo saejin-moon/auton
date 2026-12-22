@@ -1,4 +1,4 @@
-//! Safe `wgpu` compute engine managing persistent CA and agent buffers.
+//! wgpu compute engine with persistent ca and agent buffers
 
 use crate::executor::{ErrorScopeGuard, block_on};
 use crate::types::{
@@ -12,10 +12,6 @@ use std::sync::mpsc;
 const CA_WGSL: &str = include_str!("shaders/ca_step.wgsl");
 const AGENT_WGSL: &str = include_str!("shaders/agent_body.wgsl");
 const AGENT_WORKGROUP_SIZE: usize = 256;
-
-// ---------------------------------------------------------------------------
-// Shader uniform records
-// ---------------------------------------------------------------------------
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
@@ -47,10 +43,6 @@ struct AgentUniform {
 
 const _: () = assert!(size_of::<AgentUniform>() == 32);
 
-// ---------------------------------------------------------------------------
-// Persistent GPU buffer caches
-// ---------------------------------------------------------------------------
-
 struct CaBuffers {
     chunk_cap: usize,
     params: wgpu::Buffer,
@@ -76,7 +68,6 @@ struct AgentBuffers {
     bind_group: wgpu::BindGroup,
 }
 
-/// Safe `wgpu` compute backend managing persistent CA and agent buffers.
 pub struct GpuEngine {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -90,8 +81,7 @@ pub struct GpuEngine {
 }
 
 impl GpuEngine {
-    /// Probe a non-CPU Vulkan/Metal/DX12 GPU adapter.
-    /// Returns `Ok(None)` cleanly if no hardware adapter is available.
+    /// returns Ok(None) if no hardware (non-cpu) adapter exists
     pub fn try_new() -> Result<Option<Self>, GpuError> {
         let instance = wgpu::Instance::default();
         let adapter = match block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -128,9 +118,7 @@ impl GpuEngine {
         }))
         .map_err(|e| GpuError::DeviceRequestFailed(e.to_string()))?;
 
-        // Build CA pipeline inside a validation error scope.
         let (ca_bgl, ca_pipeline) = create_ca_pipeline(&device)?;
-        // Build agent pipeline inside a validation error scope.
         let (agent_bgl, agent_pipeline) = create_agent_pipeline(&device)?;
 
         Ok(Some(Self {
@@ -146,7 +134,6 @@ impl GpuEngine {
         }))
     }
 
-    /// Inspect adapter limits and metadata.
     pub fn capabilities(&self) -> &GpuCapabilities {
         &self.caps
     }
@@ -427,8 +414,7 @@ impl GpuEngine {
         Ok(data)
     }
 
-    /// Run CA hourly stencil and/or daily vegetation growth on the GPU for the provided active chunks.
-    /// Performs no silent CPU fallback. Returns [`CaStepOutput`] containing day peaks when `params.is_day`.
+    /// no silent cpu fallback; populates day peaks when params.is_day
     pub fn step_active_ca(
         &mut self,
         params: &CaStepParams,
@@ -469,7 +455,6 @@ impl GpuEngine {
             });
         }
 
-        // Validate neighbor indices and finiteness of chunk metadata.
         for (i, m) in meta.iter().enumerate() {
             let chunk_slot = i as u32;
             if !m.crowd_seed.is_finite() {
@@ -488,7 +473,6 @@ impl GpuEngine {
             }
         }
 
-        // Validate finiteness of base terrain and dynamic CA input tiles.
         for b in base_tiles {
             if !b.elev_m.is_finite()
                 || !b.river_discharge.is_finite()
@@ -617,8 +601,7 @@ impl GpuEngine {
         Ok(output)
     }
 
-    /// Integrate reactive agent vitals, travel, and crisis/peer wake extraction on the GPU.
-    /// Appends woken agent indices to `wake_out` (cleared on entry) and returns the wake count.
+    /// clears wake_out on entry and returns wake count
     pub fn step_agent_bodies(
         &mut self,
         params: &AgentStepParams,
@@ -740,10 +723,6 @@ impl GpuEngine {
         Ok(wake_out.len())
     }
 }
-
-// ---------------------------------------------------------------------------
-// Helpers for checked byte sizing & pipeline creation
-// ---------------------------------------------------------------------------
 
 fn checked_bytes<T>(count: usize, _label: &'static str) -> Result<u64, GpuError> {
     (count as u64)

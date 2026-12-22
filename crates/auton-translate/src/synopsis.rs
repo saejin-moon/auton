@@ -1,4 +1,4 @@
-//! 6-chapter `WORLD STORY` deterministic narrative synthesis.
+//! 6-chapter world story narrative synthesis
 
 use crate::TranslateError;
 use crate::store::WorldStore;

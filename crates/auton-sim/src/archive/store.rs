@@ -1,4 +1,4 @@
-//! SQLite/WAL world archive store, checkpoints, and async writer thread.
+//! sqlite/wal archive store, checkpoints, and async writer thread
 
 use super::codec::{
     FRAME_HEADER_LEN, HEADER_MAGIC, SHARD_MAGIC, decode_framed_zst, decode_shard_raw,
@@ -169,7 +169,7 @@ impl WorldArchiveInner {
         )
         .map_err(ArchiveError::Sqlite)?;
         let arch = Self { conn };
-        let _ = arch.read_meta()?; // validates schema_version == ARCHIVE_SCHEMA_VERSION
+        let _ = arch.read_meta()?; // checks schema_version == ARCHIVE_SCHEMA_VERSION
         Ok(arch)
     }
 
@@ -177,7 +177,7 @@ impl WorldArchiveInner {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let conn = Connection::open_with_flags(path, flags).map_err(ArchiveError::Sqlite)?;
         let arch = Self { conn };
-        let _ = arch.read_meta()?; // validates schema_version == ARCHIVE_SCHEMA_VERSION
+        let _ = arch.read_meta()?; // checks schema_version == ARCHIVE_SCHEMA_VERSION
         Ok(arch)
     }
 

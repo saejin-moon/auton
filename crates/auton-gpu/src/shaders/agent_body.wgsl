@@ -1,5 +1,4 @@
-// Reactive Agent Body Integration & Wake-Queue Emission Kernel (agent_body.wgsl)
-// Workgroup size: (256, 1, 1); dispatch: (ceil(agent_count / 256), 1, 1).
+// dispatch: (ceil(agent_count / 256), 1, 1)
 
 struct AgentParams {
     agent_count: u32,
@@ -32,7 +31,7 @@ struct GpuHotAgent {
 }
 
 const ALIVE_BIT: u32 = 1u;
-const SPECIAL_WAKE_MASK: u32 = 0x0Eu; // held_item (1<<1) | mounted (1<<2) | has_peer_nearby (1<<3)
+const SPECIAL_WAKE_MASK: u32 = 0x0Eu; // held_item | mounted | peer_nearby
 const PRIM_MOVE: u32 = 0u;
 const PRIM_REST: u32 = 15u;
 const TWO_PI: f32 = 6.28318530718;
@@ -68,7 +67,7 @@ fn agent_body_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    // Immediate death check before any vital healing can resurrect integrity <= 0.0
+    // check before vital healing can resurrect integrity <= 0
     if (a.integrity <= 0.0) {
         a.integrity = 0.0;
         a.flags_stride = a.flags_stride & (~ALIVE_BIT);
@@ -80,7 +79,6 @@ fn agent_body_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dt = max(0.0, params.dt_days);
     let cap = max(a.cap_kcal, 1.0);
 
-    // Vital integration
     a.energy_kcal = clamp(a.energy_kcal - a.basal_kcal * dt, 0.0, cap);
     a.hydration = clamp(a.hydration - a.hyd_loss * dt, 0.0, 1.0);
 
@@ -96,7 +94,6 @@ fn agent_body_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         a.integrity = min(1.0, a.integrity + 0.02 * dt);
     }
 
-    // Death check
     if (a.integrity <= 0.0) {
         a.integrity = 0.0;
         a.flags_stride = a.flags_stride & (~ALIVE_BIT);
@@ -105,7 +102,6 @@ fn agent_body_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    // Primitive action
     let active_prim = (a.flags_stride >> 4u) & 0x0Fu;
     let max_x = f32(params.width - 1u);
     let max_y = f32(params.height - 1u);
@@ -124,7 +120,6 @@ fn agent_body_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     agents[i] = a;
 
-    // Wake emission
     let crisis = a.energy_kcal < (0.32 * cap) || a.hydration < 0.30 || a.integrity < 0.55;
     let special = (a.flags_stride & SPECIAL_WAKE_MASK) != 0u;
     let wake_phase = (a.flags_stride >> 8u) & 0xFFu;

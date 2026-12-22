@@ -9,7 +9,6 @@ pub const CHUNK_DIM: usize = 32;
 pub const CHUNK_TILES: usize = CHUNK_DIM * CHUNK_DIM;
 pub const MAX_CHUNK_MARKS: usize = 64;
 
-/// Errors returned by fallible sparse grid operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GridError {
     InvalidDimensions { width: u16, height: u16 },
@@ -65,7 +64,7 @@ impl ChunkCoord {
     }
 }
 
-/// Encode a non-negative finite `f32` into IEEE-754 half-precision (`f16`) bits.
+/// encode non-negative finite f32 as ieee-754 f16 bits
 fn f32_to_f16_bits(val: f32) -> u16 {
     let v = clamp_finite(val, 0.0, 65_504.0);
     if v == 0.0 {
@@ -75,21 +74,21 @@ fn f32_to_f16_bits(val: f32) -> u16 {
     let exp = ((bits >> 23) & 0xFF) as i32 - 127 + 15;
     let mant = bits & 0x007F_FFFF;
     if exp <= 0 {
-        // Subnormal half-precision
+        // subnormal half-precision
         if exp < -10 {
             return 0;
         }
         let m = (mant | 0x0080_0000) >> (1 - exp + 13);
         (m as u16) & 0x03FF
     } else if exp >= 31 {
-        // Clamp to max finite f16 (65504.0)
+        // clamp to max finite f16 (65504.0)
         0x7BFF
     } else {
         ((exp as u16) << 10) | ((mant >> 13) as u16)
     }
 }
 
-/// Decode IEEE-754 `f16` bits into a guaranteed finite non-negative `f32`.
+/// decode f16 bits to a finite non-negative f32
 fn f16_bits_to_f32(bits: u16) -> f32 {
     let sign = bits & 0x8000;
     if sign != 0 {
@@ -101,11 +100,11 @@ fn f16_bits_to_f32(bits: u16) -> f32 {
         if mant == 0 {
             0.0
         } else {
-            // Proper subnormal: mant * 2^-24
+            // subnormal: mant * 2^-24
             (mant as f32) * (1.0 / 16_777_216.0)
         }
     } else if exp == 0x1F {
-        // Sanitize Inf/NaN to 0.0
+        // sanitize inf/nan to 0.0
         0.0
     } else {
         let f_exp = ((exp as i32) - 15 + 127) as u32;
@@ -142,7 +141,7 @@ fn unpack_strata5(bytes: [u8; 5]) -> [u8; 8] {
     out
 }
 
-/// Exact 20-byte packed geological & climatic base column (`strata5` packs 8 x 5-bit mineral IDs).
+/// 20-byte packed geological & climate base column (strata5 = 8 x 5-bit mineral ids)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct BaseTileStrata {
     pub elev_q: u32,
@@ -344,7 +343,7 @@ impl StaticChunk {
     }
 }
 
-/// Chunk-tiled base terrain collapsing uniform chunks to a single `BaseTileStrata`.
+/// chunk-tiled base terrain collapsing uniform chunks to one entry
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StaticBaseGrid {
     pub chunks_x: u16,
@@ -461,7 +460,6 @@ impl StaticBaseGrid {
     }
 }
 
-/// Value view over SoA tile planes for inspectors and renderers.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct DynamicTileState {
     pub water_depth_m: f32,
@@ -492,7 +490,7 @@ pub struct ChunkWaterFlux {
     pub moist_bits: u32,
 }
 
-/// 32-byte aligned SoA hot physics planes inside `ActiveChunk` (32 KiB contiguous).
+/// 32-byte aligned soa hot physics planes (32 kib contiguous)
 #[repr(align(32))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HotTilePlanes {
@@ -532,7 +530,7 @@ impl Default for HotTilePlanes {
     }
 }
 
-/// Lazily allocated cold planes (0 B until excavation, walls, wind, or scent).
+/// lazily allocated cold planes (0 b until excavation/walls/wind/scent)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ColdTilePlanes {
     #[serde(with = "arr1024")]
@@ -986,7 +984,6 @@ impl DirtySparseGrid {
         let is_day = tick.is_day_boundary();
         let temp_off = clamp_finite(seasonal_temp_offset_c, -100.0, 100.0);
 
-        // Gather active chunk indices from bitmask
         let mut active_indices = Vec::new();
         for (w_idx, &word) in self.active_physics_bitmask.iter().enumerate() {
             let mut w = word;
@@ -1021,7 +1018,6 @@ impl DirtySparseGrid {
                 let bx = (cc.cx as usize) * CHUNK_DIM;
                 let by = (cc.cy as usize) * CHUNK_DIM;
 
-                // Sanitize and step intra-chunk hot planes
                 for ly in 0..CHUNK_DIM {
                     for lx in 0..CHUNK_DIM {
                         let li = ly * CHUNK_DIM + lx;
@@ -1051,7 +1047,7 @@ impl DirtySparseGrid {
                     }
                 }
 
-                // Queue small deterministic thermal/water seam flux to East neighbor
+                // queue small deterministic seam flux to east neighbor
                 if (cc.cx as usize) + 1 < cx_count && (cc.cy as usize) < cy_count {
                     let dest = ChunkCoord {
                         cx: cc.cx + 1,
@@ -1074,7 +1070,6 @@ impl DirtySparseGrid {
                     }
                 }
 
-                // Decay cold scent intensity
                 if let Some(cold) = ch.cold.as_mut() {
                     for li in 0..CHUNK_TILES {
                         let s = sanitize_f32(cold.scent_intensity[li], 0.0) * 0.85;
@@ -1088,7 +1083,7 @@ impl DirtySparseGrid {
                 }
             }
 
-            // Deterministic flux application order
+            // deterministic flux application order
             seam_fluxes.sort_by_key(|f| (f.dest_chunk, f.dest_ly, f.dest_lx, f.src_chunk));
             for f in seam_fluxes {
                 let d_idx = self.chunk_index(f.dest_chunk);
@@ -1151,7 +1146,6 @@ impl DirtySparseGrid {
                 peaks.max_temp_c = 0.0;
             }
 
-            // Weather physical marks
             let base_ref = &self.base;
             let w = self.width;
             let h = self.height;

@@ -1,4 +1,4 @@
-//! Multi-seed counterfactual ablation matrix runner and Parquet summary writer.
+//! multi-seed counterfactual ablation matrix runner and parquet summary writer
 
 use crate::args::{AblationFlags, AblationSelection, BatchArgs, GridSize, SeedList};
 use crate::commands::build_profile_config;
@@ -20,7 +20,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-/// Row schema for `batch_summary.parquet` (25 columns, Zstd-compressed).
+/// row schema for `batch_summary.parquet` (25 columns, zstd-compressed)
 #[derive(Debug, Clone, PartialEq)]
 pub struct BatchSummaryRow {
     pub scenario: String,

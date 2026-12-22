@@ -1,5 +1,5 @@
-//! Overlapping non-Westphalian community clustering: deterministic Louvain modularity,
-//! adaptive leader + agglomerative + Ward dialect consolidation, and core-point DBSCAN.
+//! overlapping community clustering: louvain modularity, adaptive leader +
+//! agglomerative + ward dialect consolidation, and core-point dbscan
 
 use crate::types::AgentYearRecord;
 use auton_core::TICKS_PER_YEAR;
@@ -39,7 +39,7 @@ impl CommunityLayer {
     }
 }
 
-/// High-contrast 12-hue cultural atlas palette.
+/// high-contrast 12-hue palette
 pub const ATLAS_PALETTE: [([u8; 3], &str); 12] = [
     ([255, 190, 59], "#ffbe3b"),
     ([56, 217, 245], "#38d9f5"),
@@ -118,7 +118,7 @@ pub enum ClusterTransition {
     },
 }
 
-/// Deterministic FNV-1a color mapping into `ATLAS_PALETTE`.
+/// deterministic fnv-1a color mapping into `ATLAS_PALETTE`
 pub fn cluster_color(id: &str) -> ([u8; 3], &'static str) {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in id.as_bytes() {
@@ -151,7 +151,7 @@ pub fn cluster_year(
 
     let mut out = Vec::new();
 
-    // 1. Social communities (Louvain Phase 1 greedy modularity)
+    // social communities (louvain phase 1 greedy modularity)
     let social_groups = cluster_social(&sorted_agents, &agent_index, tom_edges, &cfg);
     for (seq, members) in social_groups.into_iter().enumerate() {
         let id = format!("{}{:02}", CommunityLayer::Social.prefix(), seq + 1);
@@ -165,7 +165,7 @@ pub fn cluster_year(
         ));
     }
 
-    // 2. Dialect zones (adaptive leader + agglomerative + Ward consolidation)
+    // dialect zones (adaptive leader + agglomerative + ward consolidation)
     let dialect_groups = cluster_dialect(&sorted_agents, lexicon_sets, &cfg);
     for (seq, members) in dialect_groups.into_iter().enumerate() {
         let id = format!("{}{:02}", CommunityLayer::Dialect.prefix(), seq + 1);
@@ -179,7 +179,7 @@ pub fn cluster_year(
         ));
     }
 
-    // 3. Spatial settlements (grid-accelerated core-point DBSCAN)
+    // spatial settlements (grid-accelerated core-point dbscan)
     let spatial_groups = cluster_spatial(&sorted_agents, &cfg);
     for (seq, members) in spatial_groups.into_iter().enumerate() {
         let id = format!("{}{:02}", CommunityLayer::Spatial.prefix(), seq + 1);
@@ -193,7 +193,7 @@ pub fn cluster_year(
         ));
     }
 
-    // Canonical ordering: layer ASC, member_count DESC, first_member_id ASC
+    // canonical ordering: layer asc, member_count desc, first_member_id asc
     out.sort_by(|a, b| {
         a.layer
             .cmp(&b.layer)
@@ -267,7 +267,7 @@ fn find_medoid(pts: &[(f32, f32)], fallback: (f32, f32)) -> (f32, f32) {
     if pts.len() == 1 {
         return pts[0];
     }
-    // Sample evenly if very large so medoid stays fast.
+    // sample evenly when very large so medoid stays fast
     let step = (pts.len() / 64).max(1);
     let mut best = pts[0];
     let mut best_dist = f32::INFINITY;
@@ -356,10 +356,6 @@ fn padded_convex_hull(pts: &[(f32, f32)], centroid: (f32, f32), pad: f32) -> Vec
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// 1. Social clustering (deterministic Louvain Phase 1)
-// ---------------------------------------------------------------------------
-
 fn cluster_social(
     sorted_agents: &[&AgentYearRecord],
     agent_index: &BTreeMap<u64, usize>,
@@ -371,7 +367,7 @@ fn cluster_social(
         return Vec::new();
     }
 
-    // Symmetrize positive edges (valence > 0.05)
+    // symmetrize positive edges (valence > 0.05)
     let mut adj: Vec<BTreeMap<usize, f32>> = vec![BTreeMap::new(); n];
     for &(u, v, val) in tom_edges {
         if val <= 0.05 || u == v {
@@ -404,8 +400,8 @@ fn cluster_social(
         }
     }
 
-    // When a single small dense clique leaves every node a singleton under gamma > 1.0,
-    // emit each connected component with at least 2 members so dense cliques are not dropped.
+    // when a small dense clique leaves every node a singleton under gamma > 1.0,
+    // emit connected components with >= 2 members so cliques aren't dropped
     if result.is_empty() {
         let mut visited = vec![false; n];
         for start in 0..n {
@@ -521,10 +517,6 @@ fn louvain_phase1(
     out
 }
 
-// ---------------------------------------------------------------------------
-// 2. Dialect clustering (adaptive leader + agglomerative + Ward)
-// ---------------------------------------------------------------------------
-
 fn dialect_dist(a: &[f32; 8], b: &[f32; 8]) -> f32 {
     let mut sum = 0.0f32;
     for i in 0..8 {
@@ -562,7 +554,7 @@ fn cluster_dialect(
         return Vec::new();
     }
 
-    // Estimate median pairwise distance deterministically
+    // estimate median pairwise distance deterministically
     let sample_step = (n / 48).max(1);
     let sample: Vec<usize> = (0..n).step_by(sample_step).take(48).collect();
     let mut dists = Vec::with_capacity(sample.len() * sample.len() / 2);
@@ -584,7 +576,7 @@ fn cluster_dialect(
     let tau = (0.65 * median).clamp(0.005, 0.35);
     let seed_r = (tau * 0.45).max(0.003);
 
-    // Phase A: deterministic leader seeding
+    // phase a: deterministic leader seeding
     let mut protos: Vec<ProtoCluster> = Vec::new();
     for (idx, a) in sorted_agents.iter().enumerate() {
         let mut best_p: Option<(usize, f32)> = None;
@@ -616,7 +608,7 @@ fn cluster_dialect(
         }
     }
 
-    // Phase B: centroid agglomerative merging until min d_eff > tau
+    // phase b: centroid agglomerative merging until min d_eff > tau
     while protos.len() > 1 {
         let mut best: Option<(usize, usize, f32)> = None;
         for i in 0..protos.len() {
@@ -639,7 +631,7 @@ fn cluster_dialect(
         }
     }
 
-    // Phase C: Ward minimum-variance consolidation for larger runs
+    // phase c: ward min-variance consolidation for larger runs
     if n >= 40 {
         let target_k = if n >= 160 { 8 } else { 6 };
         let max_ward_dist = (median * 2.4).max(0.22);
@@ -691,10 +683,6 @@ fn merge_protos(protos: &mut Vec<ProtoCluster>, i: usize, j: usize) {
     left.members.extend(right.members);
     left.rep_id = left.rep_id.min(right.rep_id);
 }
-
-// ---------------------------------------------------------------------------
-// 3. Spatial clustering (grid-accelerated core-point DBSCAN)
-// ---------------------------------------------------------------------------
 
 fn cluster_spatial(sorted_agents: &[&AgentYearRecord], cfg: &ClusterConfig) -> Vec<Vec<u64>> {
     let n = sorted_agents.len();
@@ -784,10 +772,6 @@ fn cluster_spatial(sorted_agents: &[&AgentYearRecord], cfg: &ClusterConfig) -> V
     clusters.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.first().cmp(&b.first())));
     clusters
 }
-
-// ---------------------------------------------------------------------------
-// Cross-year community tracking
-// ---------------------------------------------------------------------------
 
 type TrajectoryMap = BTreeMap<String, Vec<(u32, f32, f32, usize)>>;
 type LayerSnapshot = BTreeMap<CommunityLayer, Vec<(String, BTreeSet<u64>, (f32, f32))>>;
@@ -893,7 +877,7 @@ pub fn track_communities_across_years(
                 .push((assigned_id, member_set, c.centroid));
         }
 
-        // Emit Split transitions when one parent feeds >= 2 distinct child clusters.
+        // emit split transitions when one parent feeds >= 2 distinct children
         for ((layer, pid), mut children) in parent_to_children {
             children.sort();
             children.dedup();

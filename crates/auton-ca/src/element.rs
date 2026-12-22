@@ -2,10 +2,8 @@ use auton_core::math::clamp_finite;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Number of fundamental crustal/biological periodic elements modeled.
 pub const ELEMENT_COUNT: usize = 24;
 
-/// Errors returned by fallible elemental chemistry operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementError {
     InvalidElementId { id: u8 },
@@ -31,7 +29,6 @@ impl fmt::Display for ElementError {
 
 impl std::error::Error for ElementError {}
 
-/// Fundamental periodic element indices (universal chemistry, zero tech names).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Element {
@@ -65,7 +62,6 @@ impl Element {
     pub const EMPTY: u8 = u8::MAX;
 }
 
-/// Physical properties for one element in SI units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ElementProps {
     pub atomic_mass: f32,
@@ -82,7 +78,7 @@ pub struct ElementProps {
     pub bio_toxicity: f32,
 }
 
-/// Physical constants for the 24 modeled elements (SI units).
+/// si constants for the 24 modeled elements
 pub static ELEMENT_TABLE: [ElementProps; ELEMENT_COUNT] = [
     ElementProps { atomic_mass: 1.008, e0_redox_v: 0.00, density_kg_m3: 70.0, t_melt_k: 14.0, t_boil_k: 20.0, specific_heat_j_kgk: 14300.0, resistivity_ohm_m: 1e12, relative_permeability: 1.0, oxide_gibbs_kj_mol_o2: 457.0, base_hardness: 0.1, metallicity: 0.0, bio_toxicity: 0.0 },
     ElementProps { atomic_mass: 12.011, e0_redox_v: 0.21, density_kg_m3: 2100.0, t_melt_k: 3800.0, t_boil_k: 4300.0, specific_heat_j_kgk: 710.0, resistivity_ohm_m: 3.5e-5, relative_permeability: 1.0, oxide_gibbs_kj_mol_o2: 394.0, base_hardness: 2.0, metallicity: 0.15, bio_toxicity: 0.0 },
@@ -110,7 +106,6 @@ pub static ELEMENT_TABLE: [ElementProps; ELEMENT_COUNT] = [
     ElementProps { atomic_mass: 6.94, e0_redox_v: -3.04, density_kg_m3: 534.0, t_melt_k: 454.0, t_boil_k: 1603.0, specific_heat_j_kgk: 3582.0, resistivity_ohm_m: 9.28e-8, relative_permeability: 1.0, oxide_gibbs_kj_mol_o2: 1122.0, base_hardness: 0.6, metallicity: 1.0, bio_toxicity: 0.30 },
 ];
 
-/// Dominant chemical bonding phase of a physical parcel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum BondPhase {
@@ -122,7 +117,7 @@ pub enum BondPhase {
     Gas = 4,
 }
 
-/// Exact 40-byte sparse elemental composition.
+/// 40-byte sparse elemental composition
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MatterComp {
     pub grams: [f32; 6],
@@ -176,7 +171,6 @@ impl MatterComp {
         if delta_g == 0.0 {
             return Ok(());
         }
-        // Existing slot match
         for i in 0..6 {
             if self.ids[i] == el_id {
                 let cur = if self.grams[i].is_finite() && self.grams[i] >= 0.0 {
@@ -192,7 +186,6 @@ impl MatterComp {
                 return Ok(());
             }
         }
-        // Empty slot
         for i in 0..6 {
             if self.ids[i] == Element::EMPTY || !self.grams[i].is_finite() || self.grams[i] <= 0.0
             {
@@ -333,9 +326,9 @@ impl MatterComp {
                 }
             }
         }
-        // Solid-solution alloy strengthening: smooth quadratic peak at 50/50
+        // solid-solution strengthening peaks at 50/50
         let alloy_boost = 4.0 * dom_frac * (1.0 - dom_frac) * 2.2 * metal_w;
-        // Interstitial carbon hardening in iron-rich alloys
+        // interstitial carbon hardening in iron-rich alloys
         let steel_boost = if fe_frac > 0.5 && c_frac > 0.0005 {
             let c_eff = clamp_finite(c_frac * 50.0, 0.0, 1.0);
             c_eff * 2.5 * (0.5 + 0.5 * order)
@@ -388,7 +381,6 @@ impl MatterComp {
                 t_melt += w * ep.t_melt_k;
                 t_boil += w * ep.t_boil_k;
                 cp += w * ep.specific_heat_j_kgk;
-                // Log-linear-ish mixture simplified as weighted resistivity clamped
                 rho_elec += w * ep.resistivity_ohm_m;
                 mu_r += w * ep.relative_permeability;
                 redox_v += w * ep.e0_redox_v;
@@ -429,7 +421,7 @@ impl MatterComp {
             5e9,
         );
 
-        // Resistivity penalized by oxidation and non-metallic bonds
+        // resistivity penalized by oxidation and non-metallic bonds
         let bond_rho_mult = match self.bond {
             BondPhase::Metallic => 1.0 + ox * 1e4,
             BondPhase::IonicBrine => 1e4,
@@ -443,18 +435,18 @@ impl MatterComp {
             1e16,
         );
 
-        // Wiedemann-Franz law: k = L * T / rho (L = 2.44e-8 W*Ohm/K^2)
+        // wiedemann-franz: k = l * t / rho (l = 2.44e-8)
         let wf_k = 2.44e-8 * t_k / resistivity_ohm_m.max(1.5e-8);
         let thermal_conductivity_w_mk = clamp_finite(wf_k.max(0.02 + 0.5 * metal_w), 0.01, 500.0);
 
-        // Curie-limited ferromagnetism (iron Curie temp ~1043 K)
+        // curie-limited ferromagnetism (fe curie temp ~1043 k)
         let relative_permeability = if t_k < 1043.0 && self.bond == BondPhase::Metallic {
             clamp_finite(1.0 + (mu_r - 1.0) * (1.0 - ox) * (1.0 - (t_k / 1043.0).powi(2)), 1.0, 1000.0)
         } else {
             1.0
         };
 
-        // Combustion enthalpy: C -> 32.8 MJ/kg, H -> 120 MJ/kg
+        // combustion enthalpy: c -> 32.8 mj/kg, h -> 120 mj/kg
         let c_frac = c_g / total_g;
         let h_frac = h_g / total_g;
         let o_frac = o_g / total_g;
@@ -467,7 +459,6 @@ impl MatterComp {
             9999.0
         };
 
-        // Biochemistry
         let org_frac = if self.bond == BondPhase::MolecularOrg {
             clamp_finite(c_frac + h_frac + o_frac + n_frac, 0.0, 1.0)
         } else {
@@ -514,7 +505,7 @@ impl MatterComp {
     }
 }
 
-/// Static hardness LUT by worldgen stratum mineral ID (`0..=23`).
+/// hardness lut by worldgen stratum mineral id (0..=23)
 pub const fn stratum_hardness(mineral_id: u8) -> f32 {
     match mineral_id {
         0 => 1.5,
@@ -530,7 +521,6 @@ pub const fn stratum_hardness(mineral_id: u8) -> f32 {
     }
 }
 
-/// Derived continuous physical properties of a `MatterComp` at `temp_k`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct DerivedMatterProps {
     pub mass_kg: f32,
@@ -555,7 +545,6 @@ pub struct DerivedMatterProps {
     pub toxicity: f32,
 }
 
-/// Output of one mass-conserving physical/chemical reaction step.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ReactionOutcome {
     pub net_heat_j: f32,
@@ -569,7 +558,7 @@ fn move_element_exact(src: &mut MatterComp, dst: &mut MatterComp, el: Element, r
     if !req.is_finite() || req <= 0.0 {
         return 0.0;
     }
-    // Only take from src if dst can accept it without overflowing slots.
+    // probe first so src is untouched if dst would overflow slots
     let mut probe = *dst;
     if probe.try_add_element(el as u8, req).is_err() {
         return 0.0;
@@ -578,7 +567,7 @@ fn move_element_exact(src: &mut MatterComp, dst: &mut MatterComp, el: Element, r
     if taken > 0.0 && dst.try_add_element(el as u8, taken).is_ok() {
         taken
     } else {
-        // Rollback if somehow rejected
+        // rollback if rejected
         if taken > 0.0 {
             let _ = src.try_add_element(el as u8, taken);
         }
@@ -586,7 +575,7 @@ fn move_element_exact(src: &mut MatterComp, dst: &mut MatterComp, el: Element, r
     }
 }
 
-/// Mass-conserving thermal/electrolytic reduction, roasting, alloying, sintering, and combustion.
+/// mass-conserving reduction, roasting, alloying, and combustion step
 pub fn react_matter_pair(
     a: &mut MatterComp,
     b: &mut MatterComp,
@@ -612,13 +601,12 @@ pub fn react_matter_pair(
         return out;
     }
 
-    // Sanitize oxidation/order fields
     a.oxidation = clamp_finite(a.oxidation, 0.0, 1.0);
     b.oxidation = clamp_finite(b.oxidation, 0.0, 1.0);
     a.order = clamp_finite(a.order, 0.0, 1.0);
     b.order = clamp_finite(b.order, 0.0, 1.0);
 
-    // 1. Exothermic combustion (C -> CO2, H -> H2O) when O is present as Gas or in b/a
+    // exothermic combustion (c -> co2, h -> h2o) when o is present as gas
     if t_k >= 550.0 && ox_avail > 0.0 {
         let fuel_c = a.element_grams(Element::C);
         let fuel_h = a.element_grams(Element::H);
@@ -629,7 +617,7 @@ pub fn react_matter_pair(
         };
         let o_cap = ox_avail.min(o_in_b);
         if fuel_c > 0.0 && o_cap > 0.0 {
-            // C + O2 -> CO2 (mass ratio O/C = 32/12 = 2.667)
+            // c + o2 -> co2 (mass ratio o/c = 32/12 = 2.667)
             let rate = clamp_finite(0.15 * dt, 0.0, 1.0);
             let c_react = (fuel_c * rate).min(o_cap / 2.667);
             let o_react = c_react * 2.667;
@@ -637,7 +625,7 @@ pub fn react_matter_pair(
                 let mc = move_element_exact(a, &mut out.gas_evolved, Element::C, c_react);
                 let mo = move_element_exact(b, &mut out.gas_evolved, Element::O, o_react);
                 if mc > 0.0 || mo > 0.0 {
-                    out.net_heat_j += mc * 32_800.0; // 32.8 kJ/g
+                    out.net_heat_j += mc * 32_800.0; // 32.8 kj/g
                     out.state_shift += clamp_finite(mc * 0.01, 0.0, 1.0);
                 }
             }
@@ -645,7 +633,7 @@ pub fn react_matter_pair(
         if fuel_h > 0.0 && b.bond == BondPhase::Gas {
             let o_rem = ox_avail.min(b.element_grams(Element::O));
             if o_rem > 0.0 {
-                // 2H2 + O2 -> 2H2O (mass ratio O/H = 8)
+                // 2h2 + o2 -> 2h2o (mass ratio o/h = 8)
                 let rate = clamp_finite(0.2 * dt, 0.0, 1.0);
                 let h_react = (fuel_h * rate).min(o_rem / 8.0);
                 let o_react = h_react * 8.0;
@@ -653,7 +641,7 @@ pub fn react_matter_pair(
                     let mh = move_element_exact(a, &mut out.gas_evolved, Element::H, h_react);
                     let mo = move_element_exact(b, &mut out.gas_evolved, Element::O, o_react);
                     if mh > 0.0 || mo > 0.0 {
-                        out.net_heat_j += mh * 120_000.0; // 120.0 kJ/g
+                        out.net_heat_j += mh * 120_000.0; // 120.0 kj/g
                         out.state_shift += clamp_finite(mh * 0.01, 0.0, 1.0);
                     }
                 }
@@ -661,7 +649,7 @@ pub fn react_matter_pair(
         }
     }
 
-    // 2. Aerobic sulfide roasting: 2 MS + 3 O2 -> 2 MO + 2 SO2
+    // aerobic sulfide roasting: 2 ms + 3 o2 -> 2 mo + 2 so2
     if t_k >= 750.0 && ox_avail > 0.0 && a.element_grams(Element::S) > 0.0 {
         let s_g = a.element_grams(Element::S);
         let o_src = if b.bond == BondPhase::Gas {
@@ -681,7 +669,7 @@ pub fn react_matter_pair(
         }
     }
 
-    // 3. Ellingham thermal reduction (carbon line vs metal oxide line)
+    // ellingham thermal reduction (carbon line vs metal oxide line)
     let pa = a.derive_props(t_k);
     let pb = b.derive_props(t_k);
     let has_carbon_b = b.element_grams(Element::C) > 0.0;
@@ -692,7 +680,7 @@ pub fn react_matter_pair(
                               reductant: &mut MatterComp,
                               oxide_gibbs: f32,
                               out: &mut ReactionOutcome| {
-        // Do not thermally reduce unroasted sulfide (0 g O) or oxides above carbon line (e.g. Al2O3 at 1550 K)
+        // skip unroasted sulfides (0 g o) and oxides above carbon line (e.g. al2o3 at 1550 k)
         let o_g = oxide.element_grams(Element::O);
         let s_g = oxide.element_grams(Element::S);
         if oxide.oxidation <= 0.01 || o_g <= 0.0 || (s_g > 0.0 && o_g <= 1e-4) {
@@ -729,7 +717,7 @@ pub fn react_matter_pair(
         try_thermal_reduce(b, a, pb.oxide_gibbs_kj_mol_o2, &mut out);
     }
 
-    // 4. Electrolytic reduction: V_decomp ≈ ΔG / 386
+    // electrolytic reduction: v_decomp ≈ dg / 386
     let try_electro_reduce = |target: &mut MatterComp, props: &DerivedMatterProps, out: &mut ReactionOutcome| {
         if target.oxidation <= 0.01 || voltage <= 0.0 {
             return;
@@ -752,7 +740,7 @@ pub fn react_matter_pair(
     try_electro_reduce(a, &pa, &mut out);
     try_electro_reduce(b, &pb, &mut out);
 
-    // 5. Molten alloy mixing when both are metallic above melt temperature
+    // molten alloy mixing above melt temp
     if a.bond == BondPhase::Metallic
         && b.bond == BondPhase::Metallic
         && t_k >= pa.t_melt_k.max(pb.t_melt_k)
@@ -779,13 +767,11 @@ pub fn react_matter_pair(
         }
     }
 
-    // Guarantee finite outputs
     out.net_heat_j = clamp_finite(out.net_heat_j, -1e9, 1e9);
     out.state_shift = clamp_finite(out.state_shift, 0.0, 10.0);
     out
 }
 
-/// Output of one biochemical fermentation/spoilage step on organic matter.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct BiochemOutcome {
     pub heat_j: f32,
@@ -794,7 +780,7 @@ pub struct BiochemOutcome {
     pub spoilage_shift: f32,
 }
 
-/// Step continuous anaerobic fermentation vs. aerobic putrefaction/spoilage.
+/// step anaerobic fermentation vs aerobic putrefaction/spoilage
 pub fn step_biochemistry(
     comp: &mut MatterComp,
     temp_k: f32,
@@ -827,18 +813,18 @@ pub fn step_biochemistry(
         return out;
     }
 
-    // Optimal bio rate near 300 K
+    // optimal bio rate near 300 k
     let temp_factor = clamp_finite(1.0 - ((temp_k - 300.0).abs() / 35.0), 0.1, 1.0);
     let rate = clamp_finite(0.09 * dt * moist * temp_factor, 0.0, 0.9);
 
     if anaerobic {
-        // Fermentation preserves calories & limits oxidation/toxicity
+        // fermentation preserves calories and lowers oxidation
         comp.order = clamp_finite(comp.order - 0.1 * rate, 0.0, 1.0);
         comp.oxidation = clamp_finite(comp.oxidation * (1.0 - 0.25 * rate), 0.0, 1.0);
         out.fermented_shift = rate;
         out.heat_j = clamp_finite(total_g * rate * 12.0, 0.0, 1e6);
     } else {
-        // Aerobic putrefaction oxidizes organics and raises toxicity
+        // aerobic putrefaction oxidizes organics and raises toxicity
         comp.oxidation = clamp_finite(comp.oxidation + rate * 0.95, 0.0, 1.0);
         comp.order = clamp_finite(comp.order - 0.25 * rate, 0.0, 1.0);
         out.spoilage_shift = rate;

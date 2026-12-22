@@ -7,7 +7,7 @@ use crate::options::{OPTION_CAPACITY, TypedOption};
 use crate::social::{TOM_CAPACITY, TomModel};
 use serde::{Deserialize, Serialize};
 
-/// Tagged 4-byte slab handle (`bits[30..32]` = tier `0..=3`, `bits[0..30]` = slot index, `u32::MAX` = NULL).
+/// 4-byte slab handle (bits[30..32] = tier 0..=3, bits[0..30] = slot, u32::MAX = null)
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SlabHandle(u32);
@@ -58,7 +58,7 @@ impl SlabHandle {
     }
 }
 
-/// 4-tier contiguous slab pool with checked allocation, free-list integrity, and validation.
+/// 4-tier contiguous slab pool with checked alloc and free-list validation
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound(serialize = "T: Serialize", deserialize = "T: Deserialize<'de>"))]
 pub struct TierPool<
@@ -380,7 +380,7 @@ impl<T: Copy + Default, const N0: usize, const N1: usize, const N2: usize, const
             return self.alloc(0);
         }
         let tier = h.tier().ok_or(SlabError::ReservedNullHandle)?;
-        // Validate handle is currently live before allocating.
+        // verify handle is live before allocating
         let src_len = self.slice(h)?.len();
         if tier >= SlabHandle::MAX_TIER {
             return Ok(h);
@@ -443,7 +443,7 @@ impl<T: Copy + Default, const N0: usize, const N1: usize, const N2: usize, const
     }
 }
 
-/// Per-chunk or per-sector contiguous slab storage for all six cold-mind tables.
+/// per-chunk slab storage for all six cold-mind tables
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MindSlab {
     pub episodes: TierPool<Episode, 16, 64, 256, EPISODE_CAPACITY>,
@@ -464,7 +464,7 @@ impl MindSlab {
         self.toms.free(handles.toms)?;
         Ok(())
     }
-    /// Shrink dormant episode/forward slabs to tier 0, rehashing `forward` into `(4, 4)` geometry.
+    /// shrink dormant episode/forward slabs to tier 0 and rehash forward into (4, 4)
     pub fn demote_dormant(
         &mut self,
         ep_h: &mut SlabHandle,

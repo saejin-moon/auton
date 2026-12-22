@@ -1,4 +1,4 @@
-//! Priority-Flood sink filling, D8 drainage routing, stream-power erosion, and discharge.
+//! priority-flood sink fill, d8 routing, stream-power erosion, discharge
 
 use crate::terrain::FAULT_PASS_SEAL_BIT;
 use crate::types::Lithology;
@@ -32,7 +32,7 @@ pub(crate) struct DrainageState {
     pub(crate) order: Vec<u32>,
 }
 
-/// Stage 2: Priority-Flood sink drainage, stream-power incision, and hillslope diffusion.
+/// stage 2: priority-flood drain, stream-power incision, hillslope diffusion
 pub(crate) fn erode_and_drain(
     w: usize,
     h: usize,
@@ -53,7 +53,7 @@ pub(crate) fn erode_and_drain(
         priority_flood_fill(w, h, elev, &mut visited_bits, &mut heap);
         compute_flow_and_area(w, h, elev, &mut d8_dir, &mut indegree, &mut order, &mut area);
 
-        // Reverse-topological stream-power incision
+        // reverse-topological stream-power incision
         for &idx_u32 in order.iter().rev() {
             let idx = idx_u32 as usize;
             let dir = d8_dir[idx];
@@ -79,7 +79,7 @@ pub(crate) fn erode_and_drain(
             elev[idx] = sanitize_f32(next_z, z);
         }
 
-        // Parallel interior Laplacian hillslope diffusion
+        // parallel interior laplacian hillslope diffusion
         prev_elev.copy_from_slice(elev);
         elev.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
             if y == 0 || y + 1 >= h {
@@ -118,14 +118,14 @@ pub(crate) fn erode_and_drain(
         }
     }
 
-    // Final sink fill + flow/area pass to guarantee zero interior sinks.
+    // final sink fill + flow/area pass so no interior sinks remain
     priority_flood_fill(w, h, elev, &mut visited_bits, &mut heap);
     compute_flow_and_area(w, h, elev, &mut d8_dir, &mut indegree, &mut order, &mut area);
 
     DrainageState { d8_dir, order }
 }
 
-/// Accumulates precipitation runoff along the topological D8 drainage order.
+/// accumulates runoff in topological d8 order
 pub(crate) fn accumulate_discharge(
     w: usize,
     h: usize,
@@ -181,7 +181,7 @@ impl PartialOrd for FloodCell {
 
 impl Ord for FloodCell {
     fn cmp(&self, other: &Self) -> Ordering {
-        // Min-heap ordering for BinaryHeap (reverse compare).
+        // reverse compare for min-heap
         other
             .elev
             .total_cmp(&self.elev)

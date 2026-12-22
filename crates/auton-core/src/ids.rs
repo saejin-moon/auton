@@ -1,4 +1,4 @@
-//! Typed generational handles and index-ordered slot pool.
+//! typed generational handles and index-ordered slot pool
 
 use core::fmt;
 use core::hash::{Hash, Hasher};
@@ -15,16 +15,14 @@ pub struct ChunkMarker;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct AssemblyMarker;
 
-/// Errors produced by [`GenId`] construction and [`SlotPool`] operations or validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PoolError {
-    /// Generation `0` is reserved as the `Option::None` niche.
+    /// gen 0 is reserved for the `Option::None` niche
     ZeroGeneration,
-    /// Pool cannot allocate more than `u32::MAX` distinct slot indices.
+    /// capped at `u32::MAX` slot indices
     CapacityExhausted,
-    /// Slot generation reached `u32::MAX` and cannot be reused without ABA aliasing.
+    /// gen hit `u32::MAX`; reusing would risk aba aliasing
     GenerationExhausted { index: u32 },
-    /// Deserialized or internal pool state violated structural invariants.
     InvalidState(String),
 }
 
@@ -43,7 +41,7 @@ impl fmt::Display for PoolError {
 
 impl std::error::Error for PoolError {}
 
-/// Typed generational handle using `NonZeroU32` so `Option<GenId<T>>` packs into 8 bytes.
+/// `NonZeroU32` gen lets `Option<GenId<T>>` fit in 8 bytes
 #[derive(Serialize, Deserialize)]
 pub struct GenId<T> {
     index: u32,
@@ -96,13 +94,11 @@ impl<T> Hash for GenId<T> {
 }
 
 impl<T> GenId<T> {
-    /// Constructs a handle from raw `(index, generation)`, rejecting `generation == 0`.
     pub fn try_new(index: u32, generation: u32) -> Result<Self, PoolError> {
         let generation = NonZeroU32::new(generation).ok_or(PoolError::ZeroGeneration)?;
         Ok(Self::from_non_zero(index, generation))
     }
 
-    /// Constructs a handle from a non-zero generation.
     #[inline]
     pub const fn from_non_zero(index: u32, generation: NonZeroU32) -> Self {
         Self {
@@ -112,19 +108,17 @@ impl<T> GenId<T> {
         }
     }
 
-    /// Returns the slot index.
     #[inline]
     pub const fn index(self) -> u32 {
         self.index
     }
 
-    /// Returns the non-zero slot generation.
     #[inline]
     pub const fn generation(self) -> NonZeroU32 {
         self.generation
     }
 
-    /// Packs `(generation << 32) | index` for hashing and RNG domain separation.
+    /// packs `(generation << 32) | index` for hashing / rng domain sep
     #[inline]
     pub const fn to_u64(self) -> u64 {
         ((self.generation.get() as u64) << 32) | (self.index as u64)
@@ -144,10 +138,9 @@ struct Slot<T> {
     value: Option<T>,
 }
 
-/// Index-ordered generational slot pool preserving slot stability across snapshots.
+/// index-ordered slot pool; keeps slot stability across snapshots
 ///
-/// Removing a live slot whose generation is `u32::MAX` returns
-/// [`PoolError::GenerationExhausted`] and leaves the slot unchanged.
+/// removing a live slot at gen `u32::MAX` returns `GenerationExhausted` without mutating it
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SlotPool<M, T> {
     slots: Vec<Slot<T>>,
@@ -164,7 +157,6 @@ impl<M, T> Default for SlotPool<M, T> {
 }
 
 impl<M, T> SlotPool<M, T> {
-    /// Creates an empty pool.
     pub fn new() -> Self {
         Self {
             slots: Vec::new(),
@@ -174,7 +166,6 @@ impl<M, T> SlotPool<M, T> {
         }
     }
 
-    /// Creates an empty pool with preallocated slot capacity.
     pub fn with_capacity(cap: usize) -> Self {
         Self {
             slots: Vec::with_capacity(cap),
@@ -184,7 +175,6 @@ impl<M, T> SlotPool<M, T> {
         }
     }
 
-    /// Inserts `value`, returning [`PoolError::CapacityExhausted`] if `u32::MAX` slots exist.
     pub fn insert(&mut self, value: T) -> Result<GenId<M>, PoolError> {
         if let Some(&index) = self.free_list.last() {
             let slots_len = self.slots.len();
@@ -226,10 +216,7 @@ impl<M, T> SlotPool<M, T> {
         Ok(GenId::from_non_zero(index, generation))
     }
 
-    /// Removes the value identified by `id`, returning `Ok(None)` if stale or absent.
-    ///
-    /// If the live slot's generation is `u32::MAX`, returns
-    /// [`PoolError::GenerationExhausted`] and leaves the slot unchanged.
+    /// returns `Ok(None)` if stale/absent; leaves slot untouched on `GenerationExhausted`
     pub fn remove(&mut self, id: GenId<M>) -> Result<Option<T>, PoolError> {
         let Some(slot) = self.slots.get_mut(id.index as usize) else {
             return Ok(None);
@@ -250,7 +237,6 @@ impl<M, T> SlotPool<M, T> {
         Ok(val)
     }
 
-    /// Returns a shared reference to the live value for `id`, or `None` if stale/absent.
     pub fn get(&self, id: GenId<M>) -> Option<&T> {
         let slot = self.slots.get(id.index as usize)?;
         if slot.generation == id.generation.get() {
@@ -260,7 +246,6 @@ impl<M, T> SlotPool<M, T> {
         }
     }
 
-    /// Returns a mutable reference to the live value for `id`, or `None` if stale/absent.
     pub fn get_mut(&mut self, id: GenId<M>) -> Option<&mut T> {
         let slot = self.slots.get_mut(id.index as usize)?;
         if slot.generation == id.generation.get() {
@@ -270,22 +255,19 @@ impl<M, T> SlotPool<M, T> {
         }
     }
 
-    /// Returns `true` if `id` refers to a currently live slot.
     pub fn contains(&self, id: GenId<M>) -> bool {
         self.get(id).is_some()
     }
 
-    /// Returns the number of live entries.
     pub fn len(&self) -> usize {
         self.live_count
     }
 
-    /// Returns `true` if there are no live entries.
     pub fn is_empty(&self) -> bool {
         self.live_count == 0
     }
 
-    /// Validates structural invariants (e.g., after deserialization from a snapshot).
+    /// checks structural invariants (e.g. post-deserialize)
     pub fn validate(&self) -> Result<(), PoolError> {
         if self.slots.len() > u32::MAX as usize {
             return Err(PoolError::InvalidState(format!(
@@ -342,7 +324,7 @@ impl<M, T> SlotPool<M, T> {
         Ok(())
     }
 
-    /// Iterates over live `(id, &value)` pairs in strictly ascending slot-index order.
+    /// yields live entries in ascending slot-index order
     pub fn iter(&self) -> Iter<'_, M, T> {
         Iter {
             inner: self.slots.iter().enumerate(),
@@ -350,7 +332,7 @@ impl<M, T> SlotPool<M, T> {
         }
     }
 
-    /// Iterates over live `(id, &mut value)` pairs in strictly ascending slot-index order.
+    /// yields live mut entries in ascending slot-index order
     pub fn iter_mut(&mut self) -> IterMut<'_, M, T> {
         IterMut {
             inner: self.slots.iter_mut().enumerate(),
@@ -359,7 +341,6 @@ impl<M, T> SlotPool<M, T> {
     }
 }
 
-/// Shared iterator over live entries of a [`SlotPool`] in ascending slot-index order.
 pub struct Iter<'a, M, T> {
     inner: core::iter::Enumerate<core::slice::Iter<'a, Slot<T>>>,
     _marker: PhantomData<fn() -> M>,
@@ -381,7 +362,6 @@ impl<'a, M, T> Iterator for Iter<'a, M, T> {
     }
 }
 
-/// Mutable iterator over live entries of a [`SlotPool`] in ascending slot-index order.
 pub struct IterMut<'a, M, T> {
     inner: core::iter::Enumerate<core::slice::IterMut<'a, Slot<T>>>,
     _marker: PhantomData<fn() -> M>,

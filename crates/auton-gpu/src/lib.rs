@@ -1,6 +1,5 @@
-//! Optional `wgpu`/WGSL compute backend for CA physics and reactive agent execution.
-//!
-//! Zero `unsafe` code is permitted in this crate.
+//! wgpu/wgsl compute backend for ca physics and reactive agent bodies
+//! no unsafe code allowed in this crate
 
 mod engine;
 mod executor;

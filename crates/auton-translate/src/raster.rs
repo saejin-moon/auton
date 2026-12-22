@@ -1,5 +1,5 @@
-//! Overview rasterization, culture stipple raster, 256x256 XYZ tiles,
-//! and packed 24-byte LE binary agent streaming.
+//! overview rasterization, culture stipple raster, 256x256 xyz tiles,
+//! and packed 24-byte le binary agent streaming
 
 use crate::TranslateError;
 use crate::cluster::{ATLAS_PALETTE, cluster_color};
@@ -102,7 +102,7 @@ pub fn render_raster(year_state: &HydratedYear, layer: RasterLayer) -> RasterOut
         }
     }
 
-    // Stamp living assemblies gently onto Structures / EmPulses layers
+    // stamp living assemblies onto structures / em_pulses layers
     if matches!(layer, RasterLayer::Structures | RasterLayer::EmPulses) {
         for asm in &year_state.assemblies {
             let ox = ((asm.x_m.max(0.0) as u32) / scale).min(out_w - 1);
@@ -269,7 +269,7 @@ fn sample_layer_pixel(
     }
 }
 
-/// Encode agents into packed 24-byte little-endian records, stride-capped to `max_records`.
+/// packed 24-byte le records, stride-capped to `max_records`
 pub fn encode_agents_bin(
     agents: &[AgentYearRecord],
     bbox: Option<(f32, f32, f32, f32)>,
@@ -308,7 +308,7 @@ pub fn encode_agents_bin(
         let take = if matching_count <= cap {
             true
         } else {
-            // Exact uniform subsampling: emits `cap` evenly spaced records when `matching_count > cap`.
+            // uniform subsampling: emits `cap` evenly spaced records when `matching_count > cap`
             let target_idx = (written as u128 * matching_count as u128 / cap as u128) as usize;
             seen == target_idx
         };

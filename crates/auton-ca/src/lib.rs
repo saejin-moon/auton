@@ -1,9 +1,5 @@
-//! Clean-slate implementation of `auton-ca`.
-//!
-//! Provides six deterministic, zero-`unsafe`, zero-global-state modules modeling
-//! elemental chemistry, continuous contact geometry, ecology, multi-node SI
-//! structural assemblies, sparse 2.5D cellular automata terrain/physics, and
-//! 2-level HPA* chunk routing.
+//! deterministic elemental chemistry, contact geometry, ecology, structural
+//! assemblies, sparse 2.5d terrain/physics, and 2-level hpa* routing
 
 pub mod element;
 pub mod geometry;

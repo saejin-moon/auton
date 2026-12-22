@@ -1,20 +1,17 @@
-//! Canonical BLAKE3-verified, zstd-compressed `bincode` snapshot framing and state hashing.
-//!
-//! Framing layout: `[8-byte magic][4-byte LE schema_version][32-byte payload BLAKE3][zstd(bincode)]`.
+//! blake3-verified zstd(bincode) snapshot framing
+//! layout: `[8b magic][4b le schema_version][32b payload blake3][zstd(bincode)]`
 
 use core::fmt;
 use serde::{Serialize, de::DeserializeOwned};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-/// 8-byte snapshot file magic.
 pub const SNAPSHOT_MAGIC: [u8; 8] = *b"AUTON001";
-/// Snapshot framing schema version (v2 adds embedded BLAKE3 payload digest).
+/// v2 embeds payload blake3 in header
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 2;
-/// Default maximum decompressed payload size (`1 GiB`).
+/// 1 gib default decompressed cap
 pub const DEFAULT_MAX_SNAPSHOT_BYTES: u64 = 1 << 30;
 
-/// Decoded snapshot frame header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SnapshotHeader {
     pub magic: [u8; 8],
@@ -22,10 +19,9 @@ pub struct SnapshotHeader {
     pub payload_blake3: [u8; 32],
 }
 
-/// Safety limits enforced during snapshot decoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SnapshotLimits {
-    /// Maximum permitted decompressed byte length (guards against decompression bombs).
+    /// caps decompressed size against zip bombs
     pub max_decompressed_bytes: u64,
 }
 
@@ -37,29 +33,19 @@ impl Default for SnapshotLimits {
     }
 }
 
-/// Errors returned by snapshot encoding, decoding, persistence, and hashing.
 #[derive(Debug)]
 pub enum SnapshotError {
-    /// Underlying filesystem or stream I/O failure.
     Io(std::io::Error),
-    /// `bincode` serialization or deserialization failure.
     Codec(bincode::Error),
-    /// Header magic did not match [`SNAPSHOT_MAGIC`].
     InvalidMagic { found: [u8; 8], expected: [u8; 8] },
-    /// Header schema version did not match [`SNAPSHOT_SCHEMA_VERSION`].
     UnsupportedVersion { found: u32, expected: u32 },
-    /// Uncompressed payload BLAKE3 digest did not match the header.
     ChecksumMismatch {
         expected: [u8; 32],
         actual: [u8; 32],
     },
-    /// Decompressed payload exceeded [`SnapshotLimits::max_decompressed_bytes`].
     PayloadTooLarge { limit: u64 },
-    /// Unexpected trailing bytes remained after decoding the payload.
     TrailingBytes,
-    /// Provided zstd compression level is outside the supported range.
     InvalidCompressionLevel(i32),
-    /// Cleaning up a temporary snapshot file failed after an earlier error.
     CleanupFailed {
         path: PathBuf,
         source: std::io::Error,
@@ -126,9 +112,7 @@ impl From<bincode::Error> for SnapshotError {
     }
 }
 
-/// Encodes `state` into `writer` with header, BLAKE3 digest, and zstd compression.
-///
-/// Returns the uncompressed payload's `blake3::Hash`.
+/// returns uncompressed payload blake3 hash
 pub fn encode_snapshot<T: Serialize, W: Write>(
     mut writer: W,
     state: &T,
@@ -152,7 +136,6 @@ pub fn encode_snapshot<T: Serialize, W: Write>(
     Ok(hash)
 }
 
-/// Decodes a framed snapshot from `reader`, verifying header, digest, size limit, and EOF.
 pub fn decode_snapshot<T: DeserializeOwned, R: Read>(
     mut reader: R,
     limits: SnapshotLimits,
@@ -183,8 +166,8 @@ pub fn decode_snapshot<T: DeserializeOwned, R: Read>(
     let mut zstd_head = [0u8; 5];
     reader.read_exact(&mut zstd_head)?;
     let fhd = zstd_head[4];
-    // Flipping Single_Segment_flag (bit 5) on a checksummed <256B frame yields 0x04,
-    // which zstd otherwise accepts as a valid Window_Descriptor header.
+    // flipping single_segment_flag (bit 5) on a checksummed <256b frame yields 0x04,
+    // which zstd otherwise accepts as a valid window_descriptor header
     if (fhd & 0x04) != 0 && (fhd & 0x20) == 0 && (fhd >> 6) == 0 {
         return Err(SnapshotError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -203,7 +186,7 @@ pub fn decode_snapshot<T: DeserializeOwned, R: Read>(
         });
     }
 
-    // Reject trailing bytes left after the compressed zstd frame.
+    // reject trailing bytes after the zstd frame
     let mut inner = decoder.finish();
     let mut trailing = [0u8; 1];
     if inner.read(&mut trailing)? != 0 {
@@ -267,7 +250,7 @@ fn create_unique_temp_file(path: &Path) -> Result<(PathBuf, std::fs::File), Snap
     )))
 }
 
-/// Atomically writes a snapshot to `path` via temp file + `sync_all` + rename + dir sync.
+/// atomic write: temp file + sync_all + rename + dir sync
 pub fn save_snapshot<T: Serialize>(
     path: &Path,
     state: &T,
@@ -303,12 +286,10 @@ pub fn save_snapshot<T: Serialize>(
     Ok(())
 }
 
-/// Loads and verifies a snapshot from `path` using [`SnapshotLimits::default`].
 pub fn load_snapshot<T: DeserializeOwned>(path: &Path) -> Result<T, SnapshotError> {
     load_snapshot_with_limits(path, SnapshotLimits::default())
 }
 
-/// Loads and verifies a snapshot from `path` using explicit `limits`.
 pub fn load_snapshot_with_limits<T: DeserializeOwned>(
     path: &Path,
     limits: SnapshotLimits,
@@ -317,7 +298,6 @@ pub fn load_snapshot_with_limits<T: DeserializeOwned>(
     decode_snapshot(file, limits)
 }
 
-/// Computes the canonical `blake3::Hash` of `state` encoded with `bincode`.
 pub fn state_hash<T: Serialize>(state: &T) -> Result<blake3::Hash, SnapshotError> {
     let bytes = bincode::serialize(state)?;
     Ok(blake3::hash(&bytes))

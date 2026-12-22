@@ -1,7 +1,7 @@
 use crate::{AgentId, WheelError};
 use serde::{Deserialize, Serialize};
 
-/// Tagged timing wheel storing `(target_tick, AgentId)` so schedules beyond horizon never fire early.
+/// tagged timing wheel storing full target tick so far-future schedules never fire early
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimingWheel {
     buckets: Vec<Vec<(u64, AgentId)>>,
@@ -56,7 +56,7 @@ impl TimingWheel {
     }
 }
 
-/// Compact 8-byte-entry chunk-local wheel (`(target_tick_lo: u32, slot: u32)`).
+/// compact 8-byte-entry chunk-local wheel (`(target_tick_lo, slot)`)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalWheel {
     buckets: Vec<Vec<(u32, u32)>>,
