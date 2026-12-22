@@ -151,6 +151,7 @@ fn empty_hydrated_year(width: u16, height: u16) -> HydratedYear {
         tom_edges: Vec::new(),
         lex_sets: BTreeMap::new(),
         communities: Vec::new(),
+        tile_grid: None,
     }
 }
 

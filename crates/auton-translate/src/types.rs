@@ -361,6 +361,27 @@ impl RunIndex {
 }
 
 #[derive(Debug, Clone)]
+pub struct TileSampleDto {
+    pub elev_m: f32,
+    pub water_m: f32,
+    pub temp_c: f32,
+    pub flora_kcal: f32,
+    pub pathogen: f32,
+    pub compaction: f32,
+    pub scent: f32,
+    pub biome_id: u8,
+    pub has_mark: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TileGridDto {
+    pub width: u32,
+    pub height: u32,
+    pub scale: u32,
+    pub samples: Vec<TileSampleDto>,
+}
+
+#[derive(Debug, Clone)]
 pub struct HydratedYear {
     pub year: u32,
     pub width: u16,
@@ -370,4 +391,5 @@ pub struct HydratedYear {
     pub tom_edges: Vec<(u64, u64, f32)>,
     pub lex_sets: BTreeMap<u64, BTreeSet<u64>>,
     pub communities: Vec<CommunityCluster>,
+    pub tile_grid: Option<TileGridDto>,
 }

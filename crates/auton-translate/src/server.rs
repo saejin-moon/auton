@@ -175,6 +175,7 @@ async fn index_html() -> Response<Body> {
             }
             body {
                 canvas id="screen" {}
+                input id="kbd-bridge" type="text" autocomplete="off" style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;" {}
                 script src="/assets/font5x7.js" {}
                 script src="/assets/sim90s.js" {}
             }
@@ -199,9 +200,17 @@ async fn api_meta(State(store): State<Arc<WorldStore>>) -> Response<Body> {
     match store.primary() {
         Ok(idx) => {
             let latest = idx.latest_year().unwrap_or(0);
-            let repro = format_repro_command(&idx.meta, latest, "archive.sqlite");
+            let archive_name = store
+                .archive_path(RunSlot::Primary)
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "archive.sqlite".to_string());
+            let has_compare = store.compare().ok().flatten().is_some();
+            let repro = format_repro_command(&idx.meta, latest, &archive_name);
             Json(json!({
                 "meta": idx.meta,
+                "width": idx.meta.grid_width,
+                "height": idx.meta.grid_height,
+                "has_compare": has_compare,
                 "years": idx.years,
                 "latest_year": latest,
                 "repro_cmd": repro,
@@ -364,7 +373,11 @@ async fn api_lab(State(store): State<Arc<WorldStore>>) -> Response<Body> {
         Err(e) => return err_response(e),
     };
     let latest = primary.latest_year().unwrap_or(0);
-    let repro_cmd = format_repro_command(&primary.meta, latest, "primary.sqlite");
+    let archive_name = store
+        .archive_path(RunSlot::Primary)
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "primary.sqlite".to_string());
+    let repro_cmd = format_repro_command(&primary.meta, latest, &archive_name);
     let compare = store
         .compare()
         .ok()

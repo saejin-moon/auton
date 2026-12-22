@@ -4,7 +4,10 @@ use crate::archive::{
     ArchiveMetaExt, AsyncArchiveWriterInner, IframeStateInner, WorldArchiveInner,
     decode_keyframe_zst_inner, encode_keyframe_zst_inner, encode_sharded_year_inner,
 };
-use crate::chunk::{ChunkOutput, ChunkState, manhattan_dist, process_chunk};
+use crate::chunk::{
+    BirthPayload, ChunkOutput, ChunkState, LocalCaSnapshot, MigrationPayload, manhattan_dist,
+    process_chunk, tile_passable_for,
+};
 use crate::provenance::{ChronicleDbInner, ProvenanceRingInner};
 use crate::{
     ArchiveError, ArchiveLimits, ArchiveMeta, CHUNKS_PER_SHARD, DEFAULT_IFRAME_INTERVAL,
@@ -14,7 +17,8 @@ use crate::{
 };
 use auton_ca::assembly::StructuralAssembly;
 use auton_ca::geometry::PhysicalMark;
-use auton_ca::grid::{BaseTileStrata, CHUNK_DIM, CHUNK_TILES, DirtySparseGrid, TilePos};
+use auton_ca::grid::{BaseTileStrata, CHUNK_DIM, CHUNK_TILES, ChunkCoord, DirtySparseGrid, TilePos};
+use auton_worldgen::{ClimateConfig, WorldgenConfig, generate_world};
 use auton_core::{
     AgentId, AgentMarker, AssemblyMarker, DetRng, GenId, ItemMarker, ProfileConfig, SlotPool,
     TICKS_PER_DAY, TICKS_PER_HOUR, TICKS_PER_YEAR, Tick,
@@ -105,6 +109,53 @@ pub struct WorldSimInner {
     pub em_pulse_energy: f32,
 }
 
+fn ensure_ca_chunk_seeded(
+    grid: &mut DirtySparseGrid,
+    cx: u16,
+    cy: u16,
+    seasonal_temp_offset_c: f32,
+) {
+    let c = ChunkCoord { cx, cy };
+    let idx = grid.chunk_index(c);
+    let was_none = grid.active_chunks.get(idx).is_some_and(Option::is_none);
+    if was_none {
+        grid.wake_chunk_with_season(c, seasonal_temp_offset_c);
+        let bx = (cx as usize) * CHUNK_DIM;
+        let by = (cy as usize) * CHUNK_DIM;
+        if let Some(ch) = grid.active_chunks.get_mut(idx).and_then(Option::as_mut) {
+            for ly in 0..CHUNK_DIM {
+                for lx in 0..CHUNK_DIM {
+                    let li = ly * CHUNK_DIM + lx;
+                    let bt = grid.base.get(bx + lx, by + ly);
+                    if bt.elevation_m() > 0.0 && bt.surface_moisture() > 0.12 {
+                        ch.hot.flora_kcal[li] =
+                            clamp_finite(bt.surface_moisture() * bt.soil_npk() * 4_200.0, 0.0, 4_800.0);
+                    }
+                }
+            }
+        }
+    } else if grid.active_chunks.get(idx).is_some_and(Option::is_some) {
+        grid.set_physics_bit(idx, true);
+    }
+}
+
+fn build_local_ca_snapshot(grid: &DirtySparseGrid, cidx: usize) -> Option<LocalCaSnapshot> {
+    let ch = grid.active_chunks.get(cidx).and_then(Option::as_ref)?;
+    let (elev_delta_m, wall_height) = if let Some(cold) = &ch.cold {
+        (cold.elevation_delta_m, cold.solid_wall_height)
+    } else {
+        ([0.0; CHUNK_TILES], [0.0; CHUNK_TILES])
+    };
+    Some(LocalCaSnapshot {
+        water_depth_m: ch.hot.water_depth_m,
+        temperature_c: ch.hot.temperature_c,
+        flora_kcal: ch.hot.flora_kcal,
+        pathogen_load: ch.hot.pathogen_load,
+        elev_delta_m,
+        wall_height,
+    })
+}
+
 fn build_deterministic_grid(config: &ProfileConfig) -> Result<DirtySparseGrid, SimError> {
     let w = u16::try_from(config.grid_width).map_err(|_| SimError::InvalidGridDimensions {
         width: config.grid_width,
@@ -114,68 +165,34 @@ fn build_deterministic_grid(config: &ProfileConfig) -> Result<DirtySparseGrid, S
         width: config.grid_width,
         height: config.grid_height,
     })?;
+
+    if (w as usize).is_multiple_of(CHUNK_DIM) && (h as usize).is_multiple_of(CHUNK_DIM) {
+        let wg_cfg = WorldgenConfig {
+            width: w,
+            height: h,
+            seed: config.world_seed,
+            valley_count: 4,
+            seal_passes: false,
+            climate: ClimateConfig::default(),
+        };
+        let (grid, _summary) = generate_world(&wg_cfg).map_err(|e| SimError::NonFiniteState {
+            context: format!("worldgen failed: {e}"),
+        })?;
+        return Ok(grid);
+    }
+
     let mut grid = DirtySparseGrid::try_new(w, h).map_err(|_| SimError::InvalidGridDimensions {
         width: config.grid_width,
         height: config.grid_height,
     })?;
-
-    let mut rng = DetRng::new(config.world_seed, 0, 0x7E4A_1001);
-    let cx_count = grid.chunks_x as usize;
-    let cy_count = grid.chunks_y as usize;
-
-    for cy in 0..cy_count {
-        for cx in 0..cx_count {
-            let mut arr = [BaseTileStrata::default(); CHUNK_TILES];
-            let chunk_seed = rng.next_u64();
-            let mut crng = DetRng::new(chunk_seed, cx as u64, cy as u64);
-            let base_temp = 24.0 - (cy as f32 / cy_count.max(1) as f32) * 14.0;
-            for ly in 0..CHUNK_DIM {
-                for lx in 0..CHUNK_DIM {
-                    let tx = cx * CHUNK_DIM + lx;
-                    let ty = cy * CHUNK_DIM + ly;
-                    let nx = tx as f32 / w as f32 - 0.5;
-                    let ny = ty as f32 / h as f32 - 0.5;
-                    let dist = (nx * nx + ny * ny).sqrt();
-                    let elev = sanitize_f32(120.0 * (1.0 - dist * 1.4) + (crng.next_f32() - 0.5) * 8.0, 10.0);
-                    let moisture = clamp_finite(0.55 - ny * 0.2 + (crng.next_f32() - 0.5) * 0.15, 0.05, 0.95);
-                    let biome_id = if elev < 0.0 {
-                        0u8
-                    } else if elev > 90.0 {
-                        6u8
-                    } else if moisture > 0.6 {
-                        3u8
-                    } else {
-                        2u8
-                    };
-                    let strata = [
-                        (crng.next_u32() % 6) as u8,
-                        ((crng.next_u32() % 12) + 1) as u8,
-                        (crng.next_u32() % 24) as u8,
-                        11,
-                        11,
-                        11,
-                        11,
-                        11,
-                    ];
-                    let tile = BaseTileStrata::pack(
-                        elev,
-                        clamp_finite((0.5 - dist).max(0.0) * 10.0, 0.0, 20.0),
-                        sanitize_f32(base_temp + (crng.next_f32() - 0.5) * 2.0, 18.0),
-                        moisture,
-                        moisture,
-                        clamp_finite(0.4 + moisture * 0.5, 0.1, 1.0),
-                        (crng.next_u32() % 6) as u8,
-                        biome_id,
-                        0,
-                        strata,
-                    );
-                    arr[ly * CHUNK_DIM + lx] = tile;
-                }
-            }
+    let mut arr = [BaseTileStrata::default(); CHUNK_TILES];
+    let tile = BaseTileStrata::pack(40.0, 0.0, 20.0, 0.55, 0.55, 0.65, 0, 2, 0, [0; 8]);
+    arr.fill(tile);
+    for cy in 0..grid.chunks_y as usize {
+        for cx in 0..grid.chunks_x as usize {
             grid.base.set_chunk(cx, cy, arr);
         }
     }
-
     Ok(grid)
 }
 
@@ -204,7 +221,7 @@ impl WorldSimInner {
         }
         config.validate().map_err(SimError::Config)?;
 
-        let grid = build_deterministic_grid(&config)?;
+        let mut grid = build_deterministic_grid(&config)?;
         let chunks_x = grid.chunks_x as usize;
         let chunks_y = grid.chunks_y as usize;
         let mut chunks = Vec::with_capacity(chunks_x * chunks_y);
@@ -230,24 +247,64 @@ impl WorldSimInner {
         let mut spawn_rng = DetRng::new(config.world_seed, 0, 0x59A0_0001);
         for i in 0..initial_agents {
             let id = agent_pool.insert(()).map_err(SimError::Pool)?;
-            let dx = (spawn_rng.next_u32() % (u32::from(spread) * 2 + 1)) as i32 - spread as i32;
-            let dy = (spawn_rng.next_u32() % (u32::from(spread) * 2 + 1)) as i32 - spread as i32;
-            let x = (center_x as i32 + dx).clamp(0, w as i32 - 1) as u16;
-            let y = (center_y as i32 + dy).clamp(0, h as i32 - 1) as u16;
+            let genome = Genome64::random(&mut spawn_rng, (i & 0xFFFF) as u16)
+                .map_err(|e| SimError::NonFiniteState { context: e.to_string() })?;
+            let loco = genome.locomotion_mode();
+
+            let mut x = center_x;
+            let mut y = center_y;
+            let mut found = false;
+            for _ in 0..64 {
+                let dx = (spawn_rng.next_u32() % (u32::from(spread) * 2 + 1)) as i32 - spread as i32;
+                let dy = (spawn_rng.next_u32() % (u32::from(spread) * 2 + 1)) as i32 - spread as i32;
+                let cand_x = (center_x as i32 + dx).clamp(0, w as i32 - 1) as u16;
+                let cand_y = (center_y as i32 + dy).clamp(0, h as i32 - 1) as u16;
+                let bt = grid.base.get(cand_x as usize, cand_y as usize);
+                let wd = if bt.elevation_m() <= 0.0 {
+                    (-bt.elevation_m()).max(0.5)
+                } else {
+                    0.0
+                };
+                if tile_passable_for(loco, bt.elevation_m(), wd, 0.0) {
+                    x = cand_x;
+                    y = cand_y;
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                for _ in 0..128 {
+                    let cand_x = (spawn_rng.next_u32() % u32::from(w)) as u16;
+                    let cand_y = (spawn_rng.next_u32() % u32::from(h)) as u16;
+                    let bt = grid.base.get(cand_x as usize, cand_y as usize);
+                    let wd = if bt.elevation_m() <= 0.0 {
+                        (-bt.elevation_m()).max(0.5)
+                    } else {
+                        0.0
+                    };
+                    if tile_passable_for(loco, bt.elevation_m(), wd, 0.0) {
+                        x = cand_x;
+                        y = cand_y;
+                        break;
+                    }
+                }
+            }
             let cx = (x as usize) / CHUNK_DIM;
             let cy = (y as usize) / CHUNK_DIM;
             let cidx = cy * chunks_x + cx;
+            ensure_ca_chunk_seeded(&mut grid, cx as u16, cy as u16, 0.0);
 
-            let genome = Genome64::random(&mut spawn_rng, (i & 0xFFFF) as u16)
-                .map_err(|e| SimError::NonFiniteState { context: e.to_string() })?;
             let mut dialect = [0.0f32; 8];
             for d in &mut dialect {
                 *d = sanitize_f32((spawn_rng.next_f32() - 0.5) * 2.0, 0.0);
             }
             let mind = AgentMind::new(genome, dialect)
                 .map_err(|e| SimError::NonFiniteState { context: e.to_string() })?;
+            let maturity_ticks = (mind.pheno().maturity_years * TICKS_PER_YEAR as f32) as u32;
+            let mut mind = mind;
 
             let mut hot = HotAgentState::new(id);
+            hot.age_ticks = maturity_ticks;
             hot.x = x;
             hot.y = y;
             hot.energy_kcal = clamp_finite(mind.pheno().energy_cap * 0.85, 500.0, 50_000.0);
@@ -258,8 +315,11 @@ impl WorldSimInner {
             hot.next_decision_tick = 1;
             hot.last_vital_tick = 0;
 
+            let stagger_cd = spawn_rng.next_u32() % (180 * TICKS_PER_DAY as u32).max(1);
+            chunks[cidx].alloc_agent_mind(&mut mind);
             chunks[cidx].hot.push(hot);
             chunks[cidx].minds.push(mind);
+            chunks[cidx].repro_cooldown.push(stagger_cd);
             chunks[cidx].needs_sort = true;
 
             let wake_tick = 1u64;
@@ -589,13 +649,28 @@ impl WorldSimInner {
                 && non_empty_chunks >= 2
                 && (total_due >= 64 || (total_due >= 16 && non_empty_chunks >= 8)));
 
+        let ca_snaps: Vec<Option<LocalCaSnapshot>> = self
+            .chunks
+            .iter()
+            .enumerate()
+            .map(|(idx, c)| {
+                if c.hot.is_empty() {
+                    None
+                } else {
+                    build_local_ca_snapshot(&self.grid, idx)
+                }
+            })
+            .collect();
+
+        let base_ref = &self.grid.base;
         let mut outputs: Vec<ChunkOutput> = if use_rayon {
             if let Some(p) = prof.as_deref_mut() {
                 p.rayon_color_calls = p.rayon_color_calls.saturating_add(1);
             }
             self.chunks
                 .par_iter_mut()
-                .filter_map(|chunk| {
+                .enumerate()
+                .filter_map(|(idx, chunk)| {
                     if chunk.hot.is_empty() {
                         return None;
                     }
@@ -606,6 +681,8 @@ impl WorldSimInner {
                     Some(process_chunk(
                         chunk,
                         &due_set,
+                        base_ref,
+                        ca_snaps[idx].as_ref(),
                         t,
                         is_day,
                         seasonal_temp_offset_c,
@@ -623,7 +700,7 @@ impl WorldSimInner {
                 p.seq_color_calls = p.seq_color_calls.saturating_add(1);
             }
             let mut out = Vec::new();
-            for chunk in &mut self.chunks {
+            for (idx, chunk) in self.chunks.iter_mut().enumerate() {
                 if chunk.hot.is_empty() {
                     continue;
                 }
@@ -634,6 +711,8 @@ impl WorldSimInner {
                 out.push(process_chunk(
                     chunk,
                     &due_set,
+                    base_ref,
+                    ca_snaps[idx].as_ref(),
                     t,
                     is_day,
                     seasonal_temp_offset_c,
@@ -660,8 +739,8 @@ impl WorldSimInner {
         // phase 1 barrier: canonical sorted reduction
         let t_bar = prof.is_some().then(Instant::now);
         let mut all_dead: Vec<(AgentId, u64)> = Vec::new();
-        let mut all_migrations: Vec<(AgentId, u32, HotAgentState, AgentMind)> = Vec::new();
-        let mut all_births: Vec<(AgentId, AgentId, u16, u16, Genome64, [f32; 8])> = Vec::new();
+        let mut all_migrations: Vec<MigrationPayload> = Vec::new();
+        let mut all_births: Vec<BirthPayload> = Vec::new();
         let mut all_reschedules: Vec<(u64, AgentId)> = Vec::new();
         let mut all_marks: Vec<PhysicalMark> = Vec::new();
         let mut all_scents: Vec<(TilePos, u64, f32)> = Vec::new();
@@ -669,6 +748,22 @@ impl WorldSimInner {
         let mut all_excavations: Vec<(TilePos, f32)> = Vec::new();
 
         for out in outputs {
+            let cidx = out.chunk_idx as usize;
+            if let Some(ch) = self.grid.active_chunks.get_mut(cidx).and_then(Option::as_mut) {
+                for (li, delta) in out.flora_deltas {
+                    if li < CHUNK_TILES {
+                        ch.hot.flora_kcal[li] =
+                            clamp_finite(ch.hot.flora_kcal[li] - delta.max(0.0), 0.0, 4_800.0);
+                    }
+                }
+                for (li, shed) in out.pathogen_sheds {
+                    if li < CHUNK_TILES {
+                        ch.hot.pathogen_load[li] =
+                            clamp_finite(ch.hot.pathogen_load[li] + shed.max(0.0), 0.0, 1.0);
+                    }
+                }
+            }
+
             self.counters.social_contacts = self
                 .counters
                 .social_contacts
@@ -743,13 +838,18 @@ impl WorldSimInner {
             }
         }
 
-        all_migrations.sort_by_key(|(id, _, _, _)| *id);
-        for (id, dest_chunk, hot, mind) in all_migrations {
-            if let Some(dst) = self.chunks.get_mut(dest_chunk as usize) {
+        all_migrations.sort_by_key(|m| m.id);
+        for mut mig in all_migrations {
+            let dest_cx = (mig.dest_chunk as usize % chunks_x) as u16;
+            let dest_cy = (mig.dest_chunk as usize / chunks_x) as u16;
+            ensure_ca_chunk_seeded(&mut self.grid, dest_cx, dest_cy, seasonal_temp_offset_c);
+            if let Some(dst) = self.chunks.get_mut(mig.dest_chunk as usize) {
+                dst.ensure_vec_parity();
                 // wake nearby dormant residents on arrival
                 for peer in &mut dst.hot {
                     if peer.alive()
-                        && manhattan_dist(hot.x, hot.y, peer.x, peer.y) <= ENCOUNTER_INTERRUPT_DIST
+                        && manhattan_dist(mig.hot.x, mig.hot.y, peer.x, peer.y)
+                            <= ENCOUNTER_INTERRUPT_DIST
                         && peer.next_decision_tick > (t as u32).saturating_add(1)
                     {
                         let wake = t.saturating_add(1);
@@ -757,11 +857,16 @@ impl WorldSimInner {
                         all_reschedules.push((wake, peer.id));
                     }
                 }
-                dst.hot.push(hot);
-                dst.minds.push(mind);
+                dst.import_mind_snapshot(&mut mig.mind, &mig.snap);
+                dst.hot.push(mig.hot);
+                dst.minds.push(mig.mind);
+                dst.repro_cooldown.push(mig.repro_cd);
+                if let Some((g, other)) = mig.gestation {
+                    dst.gestations.push((mig.id, g, other));
+                }
                 dst.needs_sort = true;
                 self.counters.total_migrations = self.counters.total_migrations.saturating_add(1);
-                all_reschedules.push((t.saturating_add(MIN_DECISION_STRIDE), id));
+                all_reschedules.push((t.saturating_add(MIN_DECISION_STRIDE), mig.id));
             }
         }
 
@@ -771,10 +876,14 @@ impl WorldSimInner {
                 let cx = (x as usize) / CHUNK_DIM;
                 let cy = (y as usize) / CHUNK_DIM;
                 let cidx = cy * chunks_x + cx;
-                if let (Some(dst), Ok(mind)) = (
+                ensure_ca_chunk_seeded(&mut self.grid, cx as u16, cy as u16, seasonal_temp_offset_c);
+                if let (Some(dst), Ok(mut mind)) = (
                     self.chunks.get_mut(cidx),
                     AgentMind::new(genome, dialect),
                 ) {
+                    dst.ensure_vec_parity();
+                    let maturity_ticks =
+                        (mind.pheno().maturity_years * TICKS_PER_YEAR as f32) as u32;
                     let mut hot = HotAgentState::new(child_id);
                     hot.x = x;
                     hot.y = y;
@@ -782,8 +891,11 @@ impl WorldSimInner {
                     hot.set_hydration(0.8);
                     hot.set_core_temp_c(mind.pheno().thermal_pref_c);
                     hot.next_decision_tick = t.saturating_add(MIN_DECISION_STRIDE) as u32;
+                    dst.alloc_agent_mind(&mut mind);
                     dst.hot.push(hot);
                     dst.minds.push(mind);
+                    dst.repro_cooldown
+                        .push((t as u32).saturating_add(maturity_ticks));
                     dst.needs_sort = true;
                     self.counters.total_births = self.counters.total_births.saturating_add(1);
                     all_reschedules.push((t.saturating_add(MIN_DECISION_STRIDE), child_id));
@@ -793,7 +905,7 @@ impl WorldSimInner {
                             parent_a.to_u64(),
                             VERB_BIRTH,
                             child_id.to_u64(),
-                            parent_b.to_u64(),
+                            parent_b.map_or(0, AgentId::to_u64),
                         );
                     }
                 }
@@ -941,6 +1053,7 @@ impl WorldSimInner {
 
         let mut chunks = decoded.chunks;
         for chunk in &mut chunks {
+            chunk.ensure_vec_parity();
             for mind in &mut chunk.minds {
                 mind.rebuild_pheno();
             }
@@ -1041,6 +1154,7 @@ impl WorldSimInner {
             let mut decoded_chunks: Vec<ChunkState> = bincode::deserialize(&shard.payload)
                 .map_err(|e| ArchiveError::Codec(e.to_string()))?;
             for c in &mut decoded_chunks {
+                c.ensure_vec_parity();
                 for mind in &mut c.minds {
                     mind.rebuild_pheno();
                 }
@@ -1079,6 +1193,191 @@ impl WorldSimInner {
             yearly_peaks: hdr.yearly_peaks,
             em_pulse_energy: hdr.em_pulse_energy,
         })
+    }
+
+    pub fn extract_year_data(&self, year: u32, max_tile_dim: u32) -> crate::ExtractedYear {
+        let full_w = u32::from(self.grid.width.max(1));
+        let full_h = u32::from(self.grid.height.max(1));
+        let scale = full_w.max(full_h).div_ceil(max_tile_dim.max(1)).max(1);
+        let grid_w = full_w.div_ceil(scale).max(1);
+        let grid_h = full_h.div_ceil(scale).max(1);
+        let mut tiles = Vec::with_capacity((grid_w * grid_h) as usize);
+
+        for oy in 0..grid_h {
+            let wy = (oy * scale).min(full_h - 1) as usize;
+            let cy = wy / CHUNK_DIM;
+            let ly = wy % CHUNK_DIM;
+            for ox in 0..grid_w {
+                let wx = (ox * scale).min(full_w - 1) as usize;
+                let cx = wx / CHUNK_DIM;
+                let lx = wx % CHUNK_DIM;
+                let cidx = cy * (self.grid.chunks_x as usize) + cx;
+                let li = ly * CHUNK_DIM + lx;
+                let bt = self.grid.base.get(wx, wy);
+                let mut elev_m = bt.elevation_m();
+                let mut water_m = if elev_m <= 0.0 {
+                    (-elev_m).max(0.5)
+                } else {
+                    (bt.river_discharge() * 0.15).min(2.5)
+                };
+                let mut temp_c = bt.temperature_mean_c();
+                let mut flora_kcal = if elev_m > 0.0 && bt.surface_moisture() > 0.12 {
+                    clamp_finite(bt.surface_moisture() * bt.soil_npk() * 4_200.0, 0.0, 4_800.0)
+                } else {
+                    0.0
+                };
+                let mut pathogen = 0.0f32;
+                let mut compaction = 0.0f32;
+                let mut scent = 0.0f32;
+                let has_mark = self.grid.marks.contains_key(&ChunkCoord {
+                    cx: cx as u16,
+                    cy: cy as u16,
+                });
+                if let Some(ch) = self.grid.active_chunks.get(cidx).and_then(Option::as_ref) {
+                    water_m = ch.hot.water_depth_m[li];
+                    temp_c = ch.hot.temperature_c[li];
+                    flora_kcal = ch.hot.flora_kcal[li];
+                    pathogen = ch.hot.pathogen_load[li];
+                    compaction = ch.hot.compaction[li];
+                    if let Some(cold) = &ch.cold {
+                        elev_m += cold.elevation_delta_m[li];
+                        scent = cold.scent_intensity[li];
+                    }
+                }
+                tiles.push(crate::ExtractedTileSample {
+                    elev_m,
+                    water_m,
+                    temp_c,
+                    flora_kcal,
+                    pathogen,
+                    compaction,
+                    scent,
+                    biome_id: bt.biome_id(),
+                    has_mark,
+                });
+            }
+        }
+
+        let mut agents = Vec::new();
+        let mut tom_edges = Vec::new();
+        let mut lex_sets: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
+
+        for chunk in &self.chunks {
+            for (i, hot) in chunk.hot.iter().enumerate() {
+                if !hot.alive() {
+                    continue;
+                }
+                let Some(mind) = chunk.minds.get(i) else {
+                    continue;
+                };
+                let pheno = mind.pheno();
+                let repro_mode = match mind.genome.repro_mode() {
+                    ReproMode::AsexualFission => 0,
+                    ReproMode::Hermaphrodite => 1,
+                    ReproMode::MultiMatingType => 2,
+                    ReproMode::BinarySexual => 3,
+                };
+                let loco_mode = match mind.genome.locomotion_mode() {
+                    LocomotionMode::Terrestrial => 0,
+                    LocomotionMode::Amphibious => 1,
+                    LocomotionMode::Climbing => 2,
+                };
+                let energy_frac = if pheno.energy_cap > 0.0 {
+                    clamp_finite(hot.energy_kcal / pheno.energy_cap, 0.0, 1.0)
+                } else {
+                    0.5
+                };
+                let aid = hot.id.to_u64();
+                agents.push(crate::ExtractedAgent {
+                    id: aid,
+                    x: hot.x,
+                    y: hot.y,
+                    z: hot.z,
+                    age_ticks: hot.age_ticks,
+                    genome: mind.genome.0,
+                    body_mass_kg: pheno.body_mass_kg,
+                    thermal_pref_c: pheno.thermal_pref_c,
+                    homeothermy: pheno.homeothermy,
+                    affiliation_polarity: pheno.aff_polarity,
+                    offspring_investment: pheno.offspring_investment,
+                    repro_mode,
+                    loco_mode,
+                    signal_channel: mind.genome.preferred_signal_channel() as u8,
+                    dialect_vec: mind.dialect_vec,
+                    energy_frac,
+                    hydration: hot.hydration(),
+                    tissue_integrity: hot.tissue_integrity(),
+                });
+
+                if let Ok(tslice) = chunk.slab.toms.slice(mind.handles.toms) {
+                    for tm in tslice {
+                        if tm.occupied
+                            && let Some(other) = tm.agent
+                        {
+                            let strength = (tm.attachment() + tm.valence_ema().abs() * 0.5).clamp(0.0, 1.0);
+                            if strength > 0.01 {
+                                tom_edges.push((aid, other.to_u64(), strength));
+                            }
+                        }
+                    }
+                }
+                if let Ok(lslice) = chunk.slab.lexicon.slice(mind.handles.lexicon) {
+                    let count = (mind.lex_len as usize).min(lslice.len());
+                    if count > 0 {
+                        let set = lex_sets.entry(aid).or_default();
+                        for entry in &lslice[..count] {
+                            if entry.occupied() {
+                                set.insert(entry.symbol_bits);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let assemblies = self
+            .assemblies
+            .iter()
+            .map(|a| {
+                let total_mass_kg: f32 = a.nodes.iter().map(|n| n.comp.total_grams() * 0.001).sum();
+                let max_temp_c = a
+                    .nodes
+                    .iter()
+                    .map(|n| n.temp_k - 273.15)
+                    .fold(-273.15f32, f32::max);
+                crate::ExtractedAssembly {
+                    id: a.id.to_u64(),
+                    x_m: a.x_m,
+                    y_m: a.y_m,
+                    z_m: a.z_m,
+                    node_count: a.nodes.len(),
+                    total_mass_kg: sanitize_f32(total_mass_kg, 0.0),
+                    max_temp_c: sanitize_f32(max_temp_c, 0.0),
+                    open_circuit_emf_v: 0.0,
+                    circuit_current_a: 0.0,
+                    angular_vel_rad_s: 0.0,
+                    effective_wing_area_m2: 0.0,
+                    has_conductive_loop: false,
+                    has_axle: false,
+                    has_hollow: false,
+                    has_fluid: false,
+                }
+            })
+            .collect();
+
+        crate::ExtractedYear {
+            year,
+            width: self.grid.width,
+            height: self.grid.height,
+            grid_scale: scale,
+            grid_w,
+            grid_h,
+            tiles,
+            agents,
+            assemblies,
+            tom_edges,
+            lex_sets,
+        }
     }
 
     pub fn collect_yearly_summary(&self, year: u32) -> Result<YearlySummary, SimError> {

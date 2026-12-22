@@ -1,9 +1,14 @@
 //! read-only `WorldStore` with lazy archive hydration and bounded lru caches
 
 use crate::TranslateError;
-use crate::types::{ClimateSummary, HydratedYear, RunIndex, RunMeta, YearPeak, YearSummary};
+use crate::cluster::cluster_year;
+use crate::raster::MAX_OVERVIEW_DIM;
+use crate::types::{
+    AgentYearRecord, AssemblyYearRecord, ClimateSummary, HydratedYear, LocoKind, ReproKind,
+    RunIndex, RunMeta, SignalKind, TileGridDto, TileSampleDto, YearPeak, YearSummary,
+};
 use auton_core::{AblationConfig, ProfileKind};
-use rusqlite::{Connection, OpenFlags};
+use auton_sim::{WorldArchive, YearlyPeakTelemetry, YearlySummary};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
@@ -186,7 +191,7 @@ impl WorldStore {
         }
 
         // verify year exists in index
-        let (width, height) = {
+        let (width, height, birth_parents, is_file) = {
             let idx = state
                 .index
                 .read()
@@ -197,19 +202,145 @@ impl WorldStore {
             (
                 idx.meta.grid_width.min(u16::MAX as u32) as u16,
                 idx.meta.grid_height.min(u16::MAX as u32) as u16,
+                idx.birth_parents.clone(),
+                state.path.is_file(),
             )
         };
 
-        let hydrated = Arc::new(HydratedYear {
-            year,
-            width,
-            height,
-            agents: Vec::new(),
-            assemblies: Vec::new(),
-            tom_edges: Vec::new(),
-            lex_sets: BTreeMap::new(),
-            communities: Vec::new(),
-        });
+        let hydrated = if is_file {
+            let arch = WorldArchive::open_readonly(&state.path)
+                .map_err(|e| TranslateError::Sqlite(e.to_string()))?;
+            let ext = arch
+                .extract_year(year, MAX_OVERVIEW_DIM)
+                .map_err(|e| TranslateError::Snapshot(e.to_string()))?;
+            let agents: Vec<AgentYearRecord> = ext
+                .agents
+                .into_iter()
+                .map(|a| {
+                    let (parent_a, parent_b) = birth_parents
+                        .get(&a.id)
+                        .map(|&(pa, pb)| (Some(pa), pb))
+                        .unwrap_or((None, None));
+                    AgentYearRecord {
+                        id: a.id,
+                        x: a.x,
+                        y: a.y,
+                        z: a.z,
+                        age_ticks: a.age_ticks,
+                        genome: a.genome,
+                        body_mass_kg: a.body_mass_kg,
+                        thermal_pref_c: a.thermal_pref_c,
+                        homeothermy: a.homeothermy,
+                        affiliation_polarity: a.affiliation_polarity,
+                        offspring_investment: a.offspring_investment,
+                        repro_mode: match a.repro_mode {
+                            0 => ReproKind::AsexualFission,
+                            1 => ReproKind::Hermaphrodite,
+                            2 => ReproKind::MultiMatingType,
+                            _ => ReproKind::BinarySexual,
+                        },
+                        loco_mode: match a.loco_mode {
+                            0 => LocoKind::Terrestrial,
+                            1 => LocoKind::Amphibious,
+                            _ => LocoKind::Climbing,
+                        },
+                        signal_channel: match a.signal_channel {
+                            0 => SignalKind::Acoustic,
+                            1 => SignalKind::Chemical,
+                            2 => SignalKind::VisualDisplay,
+                            3 => SignalKind::Tactile,
+                            _ => SignalKind::ElectroMagnetic,
+                        },
+                        dialect_vec: a.dialect_vec,
+                        co_parent_id: parent_b,
+                        parent_a,
+                        parent_b,
+                        mounted_assembly: None,
+                        energy_frac: a.energy_frac,
+                        hydration: a.hydration,
+                        tissue_integrity: a.tissue_integrity,
+                        community_ids: Vec::new(),
+                    }
+                })
+                .collect();
+            let assemblies: Vec<AssemblyYearRecord> = ext
+                .assemblies
+                .into_iter()
+                .map(|a| AssemblyYearRecord {
+                    id: a.id,
+                    x_m: a.x_m,
+                    y_m: a.y_m,
+                    z_m: a.z_m,
+                    node_count: a.node_count,
+                    total_mass_kg: a.total_mass_kg,
+                    max_temp_c: a.max_temp_c,
+                    open_circuit_emf_v: a.open_circuit_emf_v,
+                    circuit_current_a: a.circuit_current_a,
+                    angular_vel_rad_s: a.angular_vel_rad_s,
+                    effective_wing_area_m2: a.effective_wing_area_m2,
+                    has_conductive_loop: a.has_conductive_loop,
+                    has_axle: a.has_axle,
+                    has_hollow: a.has_hollow,
+                    has_fluid: a.has_fluid,
+                })
+                .collect();
+            let samples: Vec<TileSampleDto> = ext
+                .tiles
+                .into_iter()
+                .map(|t| TileSampleDto {
+                    elev_m: t.elev_m,
+                    water_m: t.water_m,
+                    temp_c: t.temp_c,
+                    flora_kcal: t.flora_kcal,
+                    pathogen: t.pathogen,
+                    compaction: t.compaction,
+                    scent: t.scent,
+                    biome_id: t.biome_id,
+                    has_mark: t.has_mark,
+                })
+                .collect();
+            let tile_grid = Some(TileGridDto {
+                width: ext.grid_w,
+                height: ext.grid_h,
+                scale: ext.grid_scale,
+                samples,
+            });
+            let mut hyd = HydratedYear {
+                year,
+                width: ext.width,
+                height: ext.height,
+                agents,
+                assemblies,
+                tom_edges: ext.tom_edges,
+                lex_sets: ext.lex_sets,
+                communities: Vec::new(),
+                tile_grid,
+            };
+            let clusters = cluster_year(year, &hyd.agents, &hyd.tom_edges, &hyd.lex_sets);
+            for c in &clusters {
+                for &aid in &c.members {
+                    if let Some(a) = hyd.agents.iter_mut().find(|x| x.id == aid)
+                        && !a.community_ids.contains(&c.id)
+                    {
+                        a.community_ids.push(c.id.clone());
+                    }
+                }
+            }
+            hyd.communities = clusters;
+            Arc::new(hyd)
+        } else {
+            Arc::new(HydratedYear {
+                year,
+                width,
+                height,
+                agents: Vec::new(),
+                assemblies: Vec::new(),
+                tom_edges: Vec::new(),
+                lex_sets: BTreeMap::new(),
+                communities: Vec::new(),
+                tile_grid: None,
+            })
+        };
 
         let mut lru = state
             .year_lru
@@ -354,58 +485,96 @@ fn load_index_from_dir(path: &Path) -> Result<RunIndex, TranslateError> {
     })
 }
 
-fn load_index_from_sqlite(path: &Path) -> Result<RunIndex, TranslateError> {
-    let conn = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| TranslateError::Sqlite(e.to_string()))?;
+fn map_summary(s: YearlySummary) -> YearSummary {
+    YearSummary {
+        year: s.year,
+        tick: s.tick,
+        population: s.population,
+        total_births: s.total_births,
+        total_deaths: s.total_deaths,
+        total_migrations: s.total_migrations,
+        active_chunks: s.active_chunks,
+        mean_body_mass_kg: s.mean_body_mass_kg,
+        mean_thermal_pref_c: s.mean_thermal_pref_c,
+        mean_homeothermy: s.mean_homeothermy,
+        mean_affiliation_polarity: s.mean_affiliation_polarity,
+        mean_offspring_investment: s.mean_offspring_investment,
+        repro_counts: s.repro_counts,
+        loco_counts: s.loco_counts,
+        live_assemblies: s.live_assemblies,
+        max_assembly_nodes: s.max_assembly_nodes,
+        max_temp_c: s.max_temp_c,
+        max_current_a: s.max_current_a,
+        max_altitude_m: s.max_altitude_m,
+        peak_pathogen_load: s.peak_pathogen_load,
+        active_marks: s.active_marks,
+        distinct_options_active: s.distinct_options_active,
+        mean_option_depth: s.mean_option_depth,
+        grammar_nodes_total: s.grammar_nodes_total,
+        lexicon_bindings_total: s.lexicon_bindings_total,
+        mean_dialect_divergence: s.mean_dialect_divergence,
+        mean_valence: s.mean_valence,
+        mean_attachment: s.mean_attachment,
+        mean_fear: s.mean_fear,
+    }
+}
 
-    let mut meta = default_meta();
-    // best-effort metadata read if `meta` table exists
-    if let Ok(mut stmt) = conn.prepare("SELECT key, value FROM meta") {
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(|e| TranslateError::Sqlite(e.to_string()))?;
-        for r in rows.flatten() {
-            match r.0.as_str() {
-                "world_seed" => {
-                    if let Ok(v) = r.1.parse::<u64>() {
-                        meta.world_seed = v;
-                    }
-                }
-                "grid_width" => {
-                    if let Ok(v) = r.1.parse::<u32>() {
-                        meta.grid_width = v;
-                    }
-                }
-                "grid_height" => {
-                    if let Ok(v) = r.1.parse::<u32>() {
-                        meta.grid_height = v;
-                    }
-                }
-                "initial_agents" => {
-                    if let Ok(v) = r.1.parse::<u64>() {
-                        meta.initial_agents = v;
-                    }
-                }
-                _ => {}
-            }
-        }
+fn map_peak(p: YearlyPeakTelemetry) -> YearPeak {
+    YearPeak {
+        max_temp_c: p.max_temp_c,
+        max_temp_x: p.max_temp_x,
+        max_temp_y: p.max_temp_y,
+        peak_pathogen: p.peak_pathogen,
+        peak_pathogen_x: p.peak_pathogen_x,
+        peak_pathogen_y: p.peak_pathogen_y,
+        max_current_a: p.max_current_a,
+        max_current_x: p.max_current_x,
+        max_current_y: p.max_current_y,
+        max_altitude_m: p.max_altitude_m,
+        max_altitude_x: p.max_altitude_x,
+        max_altitude_y: p.max_altitude_y,
+    }
+}
+
+fn load_index_from_sqlite(path: &Path) -> Result<RunIndex, TranslateError> {
+    let arch = WorldArchive::open_readonly(path)
+        .map_err(|e| TranslateError::Sqlite(e.to_string()))?;
+
+    let meta = match arch.read_meta() {
+        Ok(m) => RunMeta {
+            schema_version: m.schema_version,
+            world_seed: m.world_seed,
+            grid_width: m.grid_width,
+            grid_height: m.grid_height,
+            tile_meters: m.tile_meters,
+            profile: m.profile,
+            initial_agents: m.initial_agents as u64,
+            climate: ClimateSummary {
+                warm_edge_temp_c: m.climate.warm_edge_temp_c,
+                lat_temp_span_c: m.climate.lat_temp_span_c,
+                wind_from_east: m.climate.wind_from_east,
+                axial_tilt_deg: m.climate.axial_tilt_deg,
+            },
+            ablations: m.ablations,
+        },
+        Err(_) => default_meta(),
+    };
+
+    let mut years = arch
+        .read_years()
+        .map_err(|e| TranslateError::Sqlite(e.to_string()))?;
+    years.sort_unstable();
+    years.dedup();
+    if years.is_empty() {
+        return Err(TranslateError::EmptyArchive(path.to_path_buf()));
     }
 
-    let mut years = Vec::new();
+    let raw_summaries = arch.read_summaries().unwrap_or_default();
     let mut summaries = BTreeMap::new();
-    let peaks: BTreeMap<u32, YearPeak> = BTreeMap::new();
-
-    if let Ok(mut stmt) = conn.prepare("SELECT year FROM snapshots ORDER BY year ASC") {
-        let rows = stmt
-            .query_map([], |row| row.get::<_, u32>(0))
-            .map_err(|e| TranslateError::Sqlite(e.to_string()))?;
-        for yr in rows.flatten() {
-            years.push(yr);
+    for &yr in &years {
+        if let Some(s) = raw_summaries.get(&yr) {
+            summaries.insert(yr, map_summary(s.clone()));
+        } else {
             summaries.insert(
                 yr,
                 YearSummary {
@@ -416,18 +585,24 @@ fn load_index_from_sqlite(path: &Path) -> Result<RunIndex, TranslateError> {
         }
     }
 
-    if years.is_empty() {
-        return Err(TranslateError::EmptyArchive(path.to_path_buf()));
-    }
+    let raw_peaks = arch.read_peaks().unwrap_or_default();
+    let peaks: BTreeMap<u32, YearPeak> = raw_peaks
+        .into_iter()
+        .map(|(yr, p)| (yr, map_peak(p)))
+        .collect();
+    let has_localized_peaks = !peaks.is_empty();
+
+    let birth_parents = arch.read_birth_edges().unwrap_or_default();
+    let has_exact_lineage = !birth_parents.is_empty();
 
     Ok(RunIndex {
         meta,
         years,
-        has_exact_lineage: false,
-        has_localized_peaks: false,
+        has_exact_lineage,
+        has_localized_peaks,
         summaries,
         peaks,
-        birth_parents: BTreeMap::new(),
+        birth_parents,
         community_transitions: Vec::new(),
     })
 }

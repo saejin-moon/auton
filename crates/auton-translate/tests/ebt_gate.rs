@@ -159,6 +159,7 @@ fn make_hydrated_year(year: u32, width: u16, height: u16, agents: Vec<AgentYearR
         tom_edges: Vec::new(),
         lex_sets: BTreeMap::new(),
         communities: Vec::new(),
+        tile_grid: None,
     }
 }
 

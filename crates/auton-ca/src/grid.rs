@@ -1118,10 +1118,10 @@ impl DirtySparseGrid {
                         ch.hot.surface_roughness[li] =
                             clamp_finite(r + (base_r - r) * 0.05, 0.0, 2.0);
 
-                        let cap_kcal = (bt.soil_npk() * bt.surface_moisture() * 1000.0).max(0.0);
+                        let cap_kcal = (bt.soil_npk() * bt.surface_moisture() * 4_800.0).max(0.0);
                         let f_cur = sanitize_f32(ch.hot.flora_kcal[li], 0.0).max(0.0);
                         ch.hot.flora_kcal[li] =
-                            clamp_finite(f_cur + (cap_kcal - f_cur) * 0.02, 0.0, 10_000.0);
+                            clamp_finite(f_cur + (cap_kcal - f_cur) * 0.08, 0.0, 10_000.0);
 
                         let t = sanitize_f32(ch.hot.temperature_c[li], 0.0);
                         if t > peaks.max_temp_c {

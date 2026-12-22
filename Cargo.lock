@@ -277,6 +277,7 @@ dependencies = [
  "auton-ca",
  "auton-core",
  "auton-mind",
+ "auton-worldgen",
  "bincode",
  "blake3",
  "proptest",

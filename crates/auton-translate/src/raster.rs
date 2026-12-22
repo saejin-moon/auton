@@ -96,7 +96,7 @@ pub fn render_raster(year_state: &HydratedYear, layer: RasterLayer) -> RasterOut
         let wy = (oy * scale).min(full_h - 1);
         for ox in 0..out_w {
             let wx = (ox * scale).min(full_w - 1);
-            let px = sample_layer_pixel(layer, wx, wy, full_w, full_h, year_state.year);
+            let px = sample_layer_pixel(year_state, layer, wx, wy, full_w, full_h);
             let off = ((oy * out_w + ox) * 4) as usize;
             rgba[off..off + 4].copy_from_slice(&px);
         }
@@ -217,7 +217,7 @@ pub fn render_xyz_tile(
             let wx = (((tx as u64 * XYZ_TILE_PX as u64 + px as u64) * full_w as u64)
                 / (dim as u64 * XYZ_TILE_PX as u64)) as u32;
             let wx = wx.min(full_w - 1);
-            let col = sample_layer_pixel(layer, wx, wy, full_w, full_h, year_state.year);
+            let col = sample_layer_pixel(year_state, layer, wx, wy, full_w, full_h);
             let off = ((py * XYZ_TILE_PX + px) * 4) as usize;
             rgba[off..off + 4].copy_from_slice(&col);
         }
@@ -232,40 +232,71 @@ pub fn render_xyz_tile(
 }
 
 fn sample_layer_pixel(
+    year_state: &HydratedYear,
     layer: RasterLayer,
     x: u32,
     y: u32,
-    w: u32,
-    h: u32,
-    year: u32,
+    _w: u32,
+    _h: u32,
 ) -> [u8; 4] {
-    let nx = x as f32 / w.max(1) as f32;
-    let ny = y as f32 / h.max(1) as f32;
+    if let Some(tg) = &year_state.tile_grid {
+        let sx = (x / tg.scale.max(1)).min(tg.width.saturating_sub(1));
+        let sy = (y / tg.scale.max(1)).min(tg.height.saturating_sub(1));
+        if let Some(s) = tg.samples.get((sy * tg.width + sx) as usize) {
+            return match layer {
+                RasterLayer::Terrain => {
+                    if s.elev_m <= 0.0 || s.water_m > 0.35 {
+                        let d = ((-s.elev_m).max(s.water_m) / 40.0).clamp(0.0, 1.0);
+                        [(24.0 * (1.0 - d)) as u8, (64.0 + 40.0 * (1.0 - d)) as u8, (130.0 + 60.0 * (1.0 - d)) as u8, 255]
+                    } else {
+                        let e = (s.elev_m / 180.0).clamp(0.0, 1.0);
+                        [(68.0 + e * 130.0) as u8, (112.0 + e * 76.0) as u8, (62.0 + e * 96.0) as u8, 255]
+                    }
+                }
+                RasterLayer::Biomes => match s.biome_id {
+                    0 => [26, 68, 128, 255],  // ocean
+                    1 => [52, 118, 96, 255],  // wetland
+                    2 => [124, 158, 72, 255], // grassland
+                    3 => [38, 102, 52, 255],  // dense canopy
+                    4 => [194, 166, 104, 255],// arid barrens
+                    5 => [64, 106, 86, 255],  // taiga
+                    6 => [138, 130, 120, 255],// montane
+                    _ => [186, 194, 200, 255],// tundra
+                },
+                RasterLayer::Flora => {
+                    let f = (s.flora_kcal / 4_000.0).clamp(0.0, 1.0);
+                    [(26.0 + f * 22.0) as u8, (42.0 + f * 176.0) as u8, (32.0 + f * 26.0) as u8, 255]
+                }
+                RasterLayer::Temperature => {
+                    let t = ((s.temp_c + 10.0) / 50.0).clamp(0.0, 1.0);
+                    [(45.0 + t * 205.0) as u8, (90.0 + (0.5 - (t - 0.5).abs()) * 110.0) as u8, (220.0 - t * 185.0) as u8, 255]
+                }
+                RasterLayer::Structures => [28, 30, 36, 255],
+                RasterLayer::Scent => {
+                    let sc = s.scent.clamp(0.0, 1.0);
+                    [(32.0 + sc * 150.0) as u8, (36.0 + sc * 90.0) as u8, (64.0 + sc * 180.0) as u8, 255]
+                }
+                RasterLayer::Pathogens => {
+                    let p = s.pathogen.clamp(0.0, 1.0);
+                    [(38.0 + p * 210.0) as u8, (26.0 + p * 38.0) as u8, (40.0 + p * 52.0) as u8, 255]
+                }
+                RasterLayer::Compaction => {
+                    let c = s.compaction.clamp(0.0, 1.0);
+                    [(68.0 + c * 110.0) as u8, (62.0 + c * 96.0) as u8, (54.0 + c * 74.0) as u8, 255]
+                }
+                RasterLayer::Marks => {
+                    if s.has_mark { [230, 198, 96, 255] } else { [24, 28, 34, 255] }
+                }
+                RasterLayer::EmPulses => [18, 24, 48, 255],
+                RasterLayer::Culture => [22, 26, 32, 255],
+            };
+        }
+    }
     match layer {
-        RasterLayer::Terrain => {
-            let elev = ((nx * 6.0).sin() * 0.5 + 0.5) * 0.6 + ((ny * 5.0).cos() * 0.5 + 0.5) * 0.4;
-            let g = (60.0 + elev * 140.0) as u8;
-            let b = (50.0 + (1.0 - elev) * 120.0) as u8;
-            [(40.0 + elev * 110.0) as u8, g, b, 255]
-        }
-        RasterLayer::Biomes => [
-            (40.0 + ny * 120.0) as u8,
-            (90.0 + (1.0 - ny) * 110.0) as u8,
-            (60.0 + nx * 80.0) as u8,
-            255,
-        ],
-        RasterLayer::Flora => [32, (60.0 + ((nx + ny) * 8.0).sin().abs() * 140.0) as u8, 48, 255],
-        RasterLayer::Temperature => {
-            let t = (1.0 - ny).clamp(0.0, 1.0);
-            [(60.0 + t * 185.0) as u8, 90, (220.0 - t * 160.0) as u8, 255]
-        }
         RasterLayer::Structures => [28, 30, 36, 255],
-        RasterLayer::Scent => [45, (40.0 + ((year + x + y) % 80) as f32) as u8, 90, 255],
-        RasterLayer::Pathogens => [50, 28, 42, 255],
-        RasterLayer::Compaction => [80, 72, 60, 255],
         RasterLayer::Marks => [24, 28, 34, 255],
         RasterLayer::EmPulses => [18, 24, 48, 255],
-        RasterLayer::Culture => [22, 26, 32, 255],
+        _ => [22, 26, 32, 255],
     }
 }
 

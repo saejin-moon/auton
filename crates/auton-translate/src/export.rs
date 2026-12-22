@@ -1,7 +1,7 @@
 //! streaming 7-table zstd parquet exporter with temp-file + rename
 
 use crate::TranslateError;
-use crate::store::WorldStore;
+use crate::store::{RunSlot, WorldStore};
 use crate::types::RunIndex;
 use arrow_array::{
     ArrayRef, BooleanArray, Float32Array, Int64Array, RecordBatch, StringArray, UInt8Array,
@@ -183,40 +183,276 @@ pub fn export_archive_to_parquet(
         props.clone(),
     )?;
 
-    // empty-capable schemas streamed per year
+    // hydrated per-year entity tables
+    let mut agent_batches = Vec::new();
+    let mut comm_batches = Vec::new();
+    let mut asm_batches = Vec::new();
+    let mut edge_batches = Vec::new();
+    let mut agent_rows = 0usize;
+    let mut community_rows = 0usize;
+    let mut assembly_rows = 0usize;
+    let mut social_edge_rows = 0usize;
+
     let agents_schema = agents_schema();
+    let comm_schema = communities_schema();
+    let asm_schema = assemblies_schema();
+    let edges_schema = social_edges_schema();
+
+    for &yr in &idx.years {
+        let Ok(hyd) = store.get_year(RunSlot::Primary, yr) else {
+            continue;
+        };
+        if !hyd.agents.is_empty() {
+            let n = hyd.agents.len();
+            agent_rows += n;
+            let mut years = Vec::with_capacity(n);
+            let mut ids = Vec::with_capacity(n);
+            let mut xs = Vec::with_capacity(n);
+            let mut ys = Vec::with_capacity(n);
+            let mut zs = Vec::with_capacity(n);
+            let mut ages = Vec::with_capacity(n);
+            let mut masses = Vec::with_capacity(n);
+            let mut tprefs = Vec::with_capacity(n);
+            let mut homeos = Vec::with_capacity(n);
+            let mut affs = Vec::with_capacity(n);
+            let mut invs = Vec::with_capacity(n);
+            let mut repros = Vec::with_capacity(n);
+            let mut locos = Vec::with_capacity(n);
+            let mut sigs = Vec::with_capacity(n);
+            let mut energy = Vec::with_capacity(n);
+            let mut hydro = Vec::with_capacity(n);
+            let mut integ = Vec::with_capacity(n);
+            let mut pa = Vec::with_capacity(n);
+            let mut pb = Vec::with_capacity(n);
+            let mut cp = Vec::with_capacity(n);
+            let mut ma = Vec::with_capacity(n);
+            let mut d0 = Vec::with_capacity(n);
+            let mut d1 = Vec::with_capacity(n);
+            let mut d2 = Vec::with_capacity(n);
+            let mut d3 = Vec::with_capacity(n);
+            let mut d4 = Vec::with_capacity(n);
+            let mut d5 = Vec::with_capacity(n);
+            let mut d6 = Vec::with_capacity(n);
+            let mut d7 = Vec::with_capacity(n);
+            let mut cids = Vec::with_capacity(n);
+            for a in &hyd.agents {
+                years.push(yr);
+                ids.push(a.id);
+                xs.push(a.x);
+                ys.push(a.y);
+                zs.push(a.z);
+                ages.push(a.age_ticks);
+                masses.push(a.body_mass_kg);
+                tprefs.push(a.thermal_pref_c);
+                homeos.push(a.homeothermy);
+                affs.push(a.affiliation_polarity);
+                invs.push(a.offspring_investment);
+                repros.push(a.repro_mode.as_str().to_string());
+                locos.push(a.loco_mode.as_str().to_string());
+                sigs.push(a.signal_channel.as_str().to_string());
+                energy.push(a.energy_frac);
+                hydro.push(a.hydration);
+                integ.push(a.tissue_integrity);
+                pa.push(a.parent_a);
+                pb.push(a.parent_b);
+                cp.push(a.co_parent_id);
+                ma.push(a.mounted_assembly);
+                d0.push(a.dialect_vec[0]);
+                d1.push(a.dialect_vec[1]);
+                d2.push(a.dialect_vec[2]);
+                d3.push(a.dialect_vec[3]);
+                d4.push(a.dialect_vec[4]);
+                d5.push(a.dialect_vec[5]);
+                d6.push(a.dialect_vec[6]);
+                d7.push(a.dialect_vec[7]);
+                cids.push(a.community_ids.join(","));
+            }
+            let batch = RecordBatch::try_new(
+                Arc::clone(&agents_schema),
+                vec![
+                    Arc::new(UInt32Array::from(years)) as ArrayRef,
+                    Arc::new(UInt64Array::from(ids)),
+                    Arc::new(UInt16Array::from(xs)),
+                    Arc::new(UInt16Array::from(ys)),
+                    Arc::new(Float32Array::from(zs)),
+                    Arc::new(UInt32Array::from(ages)),
+                    Arc::new(Float32Array::from(masses)),
+                    Arc::new(Float32Array::from(tprefs)),
+                    Arc::new(Float32Array::from(homeos)),
+                    Arc::new(Float32Array::from(affs)),
+                    Arc::new(Float32Array::from(invs)),
+                    Arc::new(StringArray::from(repros)),
+                    Arc::new(StringArray::from(locos)),
+                    Arc::new(StringArray::from(sigs)),
+                    Arc::new(Float32Array::from(energy)),
+                    Arc::new(Float32Array::from(hydro)),
+                    Arc::new(Float32Array::from(integ)),
+                    Arc::new(UInt64Array::from(pa)),
+                    Arc::new(UInt64Array::from(pb)),
+                    Arc::new(UInt64Array::from(cp)),
+                    Arc::new(UInt64Array::from(ma)),
+                    Arc::new(Float32Array::from(d0)),
+                    Arc::new(Float32Array::from(d1)),
+                    Arc::new(Float32Array::from(d2)),
+                    Arc::new(Float32Array::from(d3)),
+                    Arc::new(Float32Array::from(d4)),
+                    Arc::new(Float32Array::from(d5)),
+                    Arc::new(Float32Array::from(d6)),
+                    Arc::new(Float32Array::from(d7)),
+                    Arc::new(StringArray::from(cids)),
+                ],
+            )
+            .map_err(|e| TranslateError::Parquet(e.to_string()))?;
+            agent_batches.push(batch);
+        }
+        if !hyd.communities.is_empty() {
+            let n = hyd.communities.len();
+            community_rows += n;
+            let mut years = Vec::with_capacity(n);
+            let mut cid = Vec::with_capacity(n);
+            let mut layer = Vec::with_capacity(n);
+            let mut mc = Vec::with_capacity(n);
+            let mut cx = Vec::with_capacity(n);
+            let mut cy = Vec::with_capacity(n);
+            let mut kx = Vec::with_capacity(n);
+            let mut ky = Vec::with_capacity(n);
+            let mut mm = Vec::with_capacity(n);
+            let mut mh = Vec::with_capacity(n);
+            let mut ma = Vec::with_capacity(n);
+            let mut pids = Vec::with_capacity(n);
+            for c in &hyd.communities {
+                years.push(yr);
+                cid.push(c.id.clone());
+                layer.push(format!("{:?}", c.layer));
+                mc.push(c.members.len() as u32);
+                cx.push(c.centroid.0);
+                cy.push(c.centroid.1);
+                kx.push(c.core_point.0);
+                ky.push(c.core_point.1);
+                mm.push(c.mean_mass_kg);
+                mh.push(c.mean_homeothermy);
+                ma.push(c.mean_affiliation);
+                pids.push(c.parent_ids.join(","));
+            }
+            let batch = RecordBatch::try_new(
+                Arc::clone(&comm_schema),
+                vec![
+                    Arc::new(UInt32Array::from(years)) as ArrayRef,
+                    Arc::new(StringArray::from(cid)),
+                    Arc::new(StringArray::from(layer)),
+                    Arc::new(UInt32Array::from(mc)),
+                    Arc::new(Float32Array::from(cx)),
+                    Arc::new(Float32Array::from(cy)),
+                    Arc::new(Float32Array::from(kx)),
+                    Arc::new(Float32Array::from(ky)),
+                    Arc::new(Float32Array::from(mm)),
+                    Arc::new(Float32Array::from(mh)),
+                    Arc::new(Float32Array::from(ma)),
+                    Arc::new(StringArray::from(pids)),
+                ],
+            )
+            .map_err(|e| TranslateError::Parquet(e.to_string()))?;
+            comm_batches.push(batch);
+        }
+        if !hyd.assemblies.is_empty() {
+            let n = hyd.assemblies.len();
+            assembly_rows += n;
+            let mut years = Vec::with_capacity(n);
+            let mut aid = Vec::with_capacity(n);
+            let mut xm = Vec::with_capacity(n);
+            let mut ym = Vec::with_capacity(n);
+            let mut zm = Vec::with_capacity(n);
+            let mut nc = Vec::with_capacity(n);
+            let mut tm = Vec::with_capacity(n);
+            let mut mt = Vec::with_capacity(n);
+            let mut emf = Vec::with_capacity(n);
+            let mut hh = Vec::with_capacity(n);
+            let mut hf = Vec::with_capacity(n);
+            for a in &hyd.assemblies {
+                years.push(yr);
+                aid.push(a.id);
+                xm.push(a.x_m);
+                ym.push(a.y_m);
+                zm.push(a.z_m);
+                nc.push(a.node_count as u32);
+                tm.push(a.total_mass_kg);
+                mt.push(a.max_temp_c);
+                emf.push(a.open_circuit_emf_v);
+                hh.push(a.has_hollow);
+                hf.push(a.has_fluid);
+            }
+            let batch = RecordBatch::try_new(
+                Arc::clone(&asm_schema),
+                vec![
+                    Arc::new(UInt32Array::from(years)) as ArrayRef,
+                    Arc::new(UInt64Array::from(aid)),
+                    Arc::new(Float32Array::from(xm)),
+                    Arc::new(Float32Array::from(ym)),
+                    Arc::new(Float32Array::from(zm)),
+                    Arc::new(UInt32Array::from(nc)),
+                    Arc::new(Float32Array::from(tm)),
+                    Arc::new(Float32Array::from(mt)),
+                    Arc::new(Float32Array::from(emf)),
+                    Arc::new(BooleanArray::from(hh)),
+                    Arc::new(BooleanArray::from(hf)),
+                ],
+            )
+            .map_err(|e| TranslateError::Parquet(e.to_string()))?;
+            asm_batches.push(batch);
+        }
+        if !hyd.tom_edges.is_empty() {
+            let n = hyd.tom_edges.len();
+            social_edge_rows += n;
+            let mut years = Vec::with_capacity(n);
+            let mut src = Vec::with_capacity(n);
+            let mut dst = Vec::with_capacity(n);
+            let mut val = Vec::with_capacity(n);
+            for &(s, d, v) in &hyd.tom_edges {
+                years.push(yr);
+                src.push(s);
+                dst.push(d);
+                val.push(v);
+            }
+            let batch = RecordBatch::try_new(
+                Arc::clone(&edges_schema),
+                vec![
+                    Arc::new(UInt32Array::from(years)) as ArrayRef,
+                    Arc::new(UInt64Array::from(src)),
+                    Arc::new(UInt64Array::from(dst)),
+                    Arc::new(Float32Array::from(val)),
+                ],
+            )
+            .map_err(|e| TranslateError::Parquet(e.to_string()))?;
+            edge_batches.push(batch);
+        }
+    }
+
     total_bytes += write_atomic_parquet(
         out_dir,
         "agents.parquet",
         Arc::clone(&agents_schema),
-        &[],
+        &agent_batches,
         props.clone(),
     )?;
-
-    let comm_schema = communities_schema();
     total_bytes += write_atomic_parquet(
         out_dir,
         "communities.parquet",
         Arc::clone(&comm_schema),
-        &[],
+        &comm_batches,
         props.clone(),
     )?;
-
-    let asm_schema = assemblies_schema();
     total_bytes += write_atomic_parquet(
         out_dir,
         "assemblies.parquet",
         Arc::clone(&asm_schema),
-        &[],
+        &asm_batches,
         props.clone(),
     )?;
-
-    let edges_schema = social_edges_schema();
     total_bytes += write_atomic_parquet(
         out_dir,
         "social_edges.parquet",
         Arc::clone(&edges_schema),
-        &[],
+        &edge_batches,
         props.clone(),
     )?;
 
@@ -232,10 +468,10 @@ pub fn export_archive_to_parquet(
         out_dir: out_dir.to_path_buf(),
         meta_rows: 1,
         yearly_rows,
-        agent_rows: 0,
-        community_rows: 0,
-        assembly_rows: 0,
-        social_edge_rows: 0,
+        agent_rows,
+        community_rows,
+        assembly_rows,
+        social_edge_rows,
         provenance_edge_rows,
         total_bytes,
     })

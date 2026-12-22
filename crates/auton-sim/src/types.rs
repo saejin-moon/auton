@@ -579,6 +579,93 @@ impl WorldArchive {
         self.inner.read_year_shards(year, shard_ids)
     }
 
+}
+
+#[derive(Debug, Clone)]
+pub struct ExtractedAgent {
+    pub id: u64,
+    pub x: u16,
+    pub y: u16,
+    pub z: f32,
+    pub age_ticks: u32,
+    pub genome: [u8; 64],
+    pub body_mass_kg: f32,
+    pub thermal_pref_c: f32,
+    pub homeothermy: f32,
+    pub affiliation_polarity: f32,
+    pub offspring_investment: f32,
+    pub repro_mode: u8,
+    pub loco_mode: u8,
+    pub signal_channel: u8,
+    pub dialect_vec: [f32; 8],
+    pub energy_frac: f32,
+    pub hydration: f32,
+    pub tissue_integrity: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExtractedAssembly {
+    pub id: u64,
+    pub x_m: f32,
+    pub y_m: f32,
+    pub z_m: f32,
+    pub node_count: usize,
+    pub total_mass_kg: f32,
+    pub max_temp_c: f32,
+    pub open_circuit_emf_v: f32,
+    pub circuit_current_a: f32,
+    pub angular_vel_rad_s: f32,
+    pub effective_wing_area_m2: f32,
+    pub has_conductive_loop: bool,
+    pub has_axle: bool,
+    pub has_hollow: bool,
+    pub has_fluid: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExtractedTileSample {
+    pub elev_m: f32,
+    pub water_m: f32,
+    pub temp_c: f32,
+    pub flora_kcal: f32,
+    pub pathogen: f32,
+    pub compaction: f32,
+    pub scent: f32,
+    pub biome_id: u8,
+    pub has_mark: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExtractedYear {
+    pub year: u32,
+    pub width: u16,
+    pub height: u16,
+    pub grid_scale: u32,
+    pub grid_w: u32,
+    pub grid_h: u32,
+    pub tiles: Vec<ExtractedTileSample>,
+    pub agents: Vec<ExtractedAgent>,
+    pub assemblies: Vec<ExtractedAssembly>,
+    pub tom_edges: Vec<(u64, u64, f32)>,
+    pub lex_sets: BTreeMap<u64, std::collections::BTreeSet<u64>>,
+}
+
+impl WorldArchive {
+    pub fn extract_year(&self, year: u32, max_tile_dim: u32) -> Result<ExtractedYear, ArchiveError> {
+        let sim = match self.inner.read_year_header(year) {
+            Ok(header) => {
+                let shards = self.inner.read_year_shards(year, None)?;
+                crate::world::WorldSimInner::hydrate_from_header_and_shards(&header, &shards)?
+            }
+            Err(_) => {
+                let kf = self.inner.read_year_keyframe(year)?;
+                crate::world::WorldSimInner::from_dynamic_keyframe(&kf)
+                    .map_err(|e| ArchiveError::Codec(e.to_string()))?
+            }
+        };
+        Ok(sim.extract_year_data(year, max_tile_dim))
+    }
+
     pub fn read_year_keyframe(&self, year: u32) -> Result<DynamicWorldKeyframe, ArchiveError> {
         self.inner.read_year_keyframe(year)
     }
