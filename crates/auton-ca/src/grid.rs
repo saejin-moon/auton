@@ -1067,6 +1067,69 @@ impl DirtySparseGrid {
                     }
                 }
 
+                // intra-chunk 4-neighbor lateral diffusion (conservative water, smooth heat/pathogen)
+                let src_w = ch.hot.water_depth_m;
+                let src_t = ch.hot.temperature_c;
+                let src_p = ch.hot.pathogen_load;
+                let mut dst_w = src_w;
+                let mut dst_t = src_t;
+                let mut dst_p = src_p;
+                for ly in 0..CHUNK_DIM {
+                    for lx in 0..CHUNK_DIM {
+                        let li = ly * CHUNK_DIM + lx;
+                        let mut sum_t = 0.0f32;
+                        let mut sum_p = 0.0f32;
+                        let mut cnt = 0.0f32;
+                        let mut w_delta = 0.0f32;
+                        if lx > 0 {
+                            let ni = li - 1;
+                            sum_t += src_t[ni];
+                            sum_p += src_p[ni];
+                            w_delta += (src_w[ni] - src_w[li]) * 0.05;
+                            cnt += 1.0;
+                        }
+                        if lx + 1 < CHUNK_DIM {
+                            let ni = li + 1;
+                            sum_t += src_t[ni];
+                            sum_p += src_p[ni];
+                            w_delta += (src_w[ni] - src_w[li]) * 0.05;
+                            cnt += 1.0;
+                        }
+                        if ly > 0 {
+                            let ni = li - CHUNK_DIM;
+                            sum_t += src_t[ni];
+                            sum_p += src_p[ni];
+                            w_delta += (src_w[ni] - src_w[li]) * 0.05;
+                            cnt += 1.0;
+                        }
+                        if ly + 1 < CHUNK_DIM {
+                            let ni = li + CHUNK_DIM;
+                            sum_t += src_t[ni];
+                            sum_p += src_p[ni];
+                            w_delta += (src_w[ni] - src_w[li]) * 0.05;
+                            cnt += 1.0;
+                        }
+                        if cnt > 0.0 {
+                            dst_w[li] = clamp_finite(src_w[li] + w_delta, 0.0, 100.0);
+                            dst_t[li] = clamp_finite(
+                                src_t[li] + (sum_t / cnt - src_t[li]) * 0.08,
+                                -100.0,
+                                300.0,
+                            );
+                            if !ablate_pathogens {
+                                dst_p[li] = clamp_finite(
+                                    src_p[li] + (sum_p / cnt - src_p[li]) * 0.06,
+                                    0.0,
+                                    10.0,
+                                );
+                            }
+                        }
+                    }
+                }
+                ch.hot.water_depth_m = dst_w;
+                ch.hot.temperature_c = dst_t;
+                ch.hot.pathogen_load = dst_p;
+
                 // queue small deterministic seam flux to east neighbor only when loaded
                 if dest_east_loaded {
                     let dest = ChunkCoord {

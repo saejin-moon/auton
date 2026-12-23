@@ -199,9 +199,7 @@ pub fn export_archive_to_parquet(
     let edges_schema = social_edges_schema();
 
     for &yr in &idx.years {
-        let Ok(hyd) = store.get_year(RunSlot::Primary, yr) else {
-            continue;
-        };
+        let hyd = store.get_year(RunSlot::Primary, yr)?;
         if !hyd.agents.is_empty() {
             let n = hyd.agents.len();
             agent_rows += n;

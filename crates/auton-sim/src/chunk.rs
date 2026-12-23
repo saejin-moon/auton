@@ -22,7 +22,7 @@ use auton_mind::grammar::{
     ExprNode, LexiconEntry, PeerPattern, active_expr_count, bind_lexicon_slice, decode_symbol,
     intern_expr_slice,
 };
-use auton_mind::options::{MotorPrim, TypedOption};
+use auton_mind::options::{MotorPrim, ObservedMotorTrace, TypedOption, imitate_observed_slice};
 use auton_mind::slab::MindSlab;
 use auton_mind::social::{
     Genome64, LocomotionMode, ReproMode, TomModel, dialect_quantized_u16, drift_dialect, find_tom,
@@ -295,6 +295,7 @@ pub(crate) struct ChunkOutput {
     pub scents: Vec<(TilePos, u64, f32)>,
     pub compactions: Vec<(TilePos, f32)>,
     pub excavation_tiles: Vec<(TilePos, f32)>,
+    pub new_assemblies: Vec<(u16, u16, f32, u8, u8)>,
 }
 
 #[inline]
@@ -711,6 +712,22 @@ pub(crate) fn process_chunk(
             MotorPrim::Rest
         } else if hungry || thirsty || repro_ready {
             MotorPrim::Move
+        } else if nearby_peer.is_some_and(|(pj, d)| {
+            !remove_mask[pj]
+                && d <= 3
+                && chunk.hot[i].energy_kcal > cap_kcal * 0.65
+                && chunk.hot[pj].energy_kcal < chunk.minds[pj].pheno().energy_cap.max(600.0) * 0.55
+        }) {
+            MotorPrim::ProvisionDependent
+        } else if !hungry_crit && !thirsty_crit && chunk.hot[i].energy_kcal > cap_kcal * 0.60 && rng.gen_bool(0.05) {
+            MotorPrim::ApplyForce
+        } else if !hungry_crit
+            && !thirsty_crit
+            && chunk.minds[i].lex_len >= 1
+            && chunk.hot[i].energy_kcal > cap_kcal * 0.65
+            && rng.gen_bool(0.012)
+        {
+            MotorPrim::Bind
         } else if nearby_peer.is_some() && !abl.ablate_signals && rng.gen_bool(0.28) {
             MotorPrim::EmitSignal
         } else if !abl.ablate_signals && rng.gen_bool(0.08) {
@@ -889,6 +906,57 @@ pub(crate) fn process_chunk(
                     out.scent_emissions = out.scent_emissions.saturating_add(1);
                 }
             }
+            MotorPrim::ProvisionDependent => {
+                if let Some((pj, d)) = nearby_peer
+                    && !remove_mask[pj]
+                    && d <= 3
+                {
+                    let share = 150.0f32.min((chunk.hot[i].energy_kcal - cap_kcal * 0.45).max(0.0));
+                    if share > 20.0 {
+                        let p_cap = chunk.minds[pj].pheno().energy_cap.max(600.0);
+                        chunk.hot[i].energy_kcal -= share;
+                        chunk.hot[pj].energy_kcal =
+                            clamp_finite(chunk.hot[pj].energy_kcal + share, 0.0, p_cap * 1.1);
+                        out.provisions = out.provisions.saturating_add(1);
+                        if !abl.ablate_affiliation {
+                            out.social_contacts = out.social_contacts.saturating_add(1);
+                        }
+                    }
+                }
+            }
+            MotorPrim::ApplyForce => {
+                let bt = base.get(ax as usize, ay as usize);
+                if tile_elev > 2.0 {
+                    out.force_impulses = out.force_impulses.saturating_add(1);
+                    out.excavations = out.excavations.saturating_add(1);
+                    out.excavation_tiles.push((TilePos { x: ax, y: ay }, 0.05));
+                    let stratum_id = bt.strata_layer(0);
+                    if let Some(mineral) = auton_worldgen::StratumMineral::try_from_u8(stratum_id)
+                        && let Ok(comp) = auton_worldgen::stratum_to_matter_comp(mineral, 250.0)
+                        && let Ok(payload) = bincode::serialize(&comp)
+                        && let Ok(item_id) =
+                            auton_core::GenId::try_new(id.index(), ((t as u32) & 0x7FFF_FFFF).max(1))
+                    {
+                        chunk.push_ground_item(WorldItem {
+                            id: item_id,
+                            x: ax,
+                            y: ay,
+                            payload,
+                            temp_k: sanitize_f32(tile_temp_c + 273.15, 293.15),
+                            age_ticks: 0,
+                        });
+                    }
+                }
+            }
+            MotorPrim::Bind => {
+                let bt = base.get(ax as usize, ay as usize);
+                if tile_elev > 1.0 {
+                    let stratum_id = bt.strata_layer(0);
+                    let flags = u8::from(tile_elev > 25.0) | (u8::from(chunk.minds[i].lex_len >= 2) << 1);
+                    out.new_assemblies.push((ax, ay, tile_elev, stratum_id, flags));
+                    out.force_impulses = out.force_impulses.saturating_add(1);
+                }
+            }
             MotorPrim::ScratchMark if !abl.ablate_beacon => {
                 out.marks.push(PhysicalMark::create(ax, ay, id.to_u64() ^ t, 1.5));
                 out.marks_scratched = out.marks_scratched.saturating_add(1);
@@ -1051,6 +1119,90 @@ pub(crate) fn process_chunk(
             );
         }
 
+        // update active multi-step option reward and compose observed trace
+        if !abl.ablate_empowerment {
+            let opt_h = chunk.minds[i].handles.options;
+            let active_slot = (chunk.hot[i].active_option as usize).saturating_sub(1);
+            if chunk.hot[i].active_option != 0 {
+                if let Ok(oslice) = chunk.slab.options.slice_mut(opt_h)
+                    && let Some(opt) = oslice.get_mut(active_slot)
+                    && opt.occupied()
+                {
+                    opt.update_reward(homeo_delta);
+                    opt.uses = opt.uses.saturating_add(1);
+                }
+                // clear after reward update so adaptive_stride can relax on calm ticks
+                chunk.hot[i].active_option = 0;
+            }
+            let prev_len = chunk.minds[i].recent_trace_len;
+            let trace_idx = (prev_len as usize) % 4;
+            chunk.minds[i].recent_ext_trace[trace_idx] = (
+                (ctx_hash & 0xFFFF) as u16,
+                chosen_prim as u8,
+                0,
+                (post_ctx & 0xFFFF) as u16,
+            );
+            let next_len = prev_len.wrapping_add(1);
+            chunk.minds[i].recent_trace_len = next_len;
+
+            // compose every 3rd decision in chronological ring order
+            if !abl.ablate_imitation && next_len.is_multiple_of(3) {
+                let filled = 4usize.min(if prev_len >= 3 { 4 } else { next_len as usize });
+                let start = if filled == 4 {
+                    (next_len as usize) % 4
+                } else {
+                    0
+                };
+                let mut trace = [ObservedMotorTrace {
+                    pre_ctx_hash: 0,
+                    prim: MotorPrim::Rest,
+                    param: 0,
+                    post_ctx_hash: 0,
+                }; 4];
+                let mut tlen = 0usize;
+                for off in 0..filled {
+                    let (pre, p, param, post) = chunk.minds[i].recent_ext_trace[(start + off) % 4];
+                    if let Ok(mp) = MotorPrim::try_from_u8(p) {
+                        trace[tlen] = ObservedMotorTrace {
+                            pre_ctx_hash: u32::from(pre),
+                            prim: mp,
+                            param,
+                            post_ctx_hash: u32::from(post),
+                        };
+                        tlen += 1;
+                    }
+                }
+                let mut need_promote = false;
+                let mut inserted = false;
+                if let Ok(oslice) = chunk.slab.options.slice_mut(opt_h)
+                    && let Ok(res) = imitate_observed_slice(
+                        oslice,
+                        &mut chunk.minds[i].opt_mask,
+                        &trace[..tlen],
+                        false,
+                    )
+                {
+                    need_promote = res.needs_promote;
+                    inserted = res.slot.is_some();
+                }
+                if need_promote
+                    && let Ok(nh) = chunk.slab.options.promote(opt_h)
+                {
+                    chunk.minds[i].handles.options = nh;
+                    if !inserted
+                        && let Ok(oslice) = chunk.slab.options.slice_mut(nh)
+                    {
+                        let _ = imitate_observed_slice(
+                            oslice,
+                            &mut chunk.minds[i].opt_mask,
+                            &trace[..tlen],
+                            false,
+                        );
+                    }
+                }
+            }
+        }
+
         chunk.hot[i].x = nx;
         chunk.hot[i].y = ny;
         chunk.hot[i].z = nz;
@@ -1129,12 +1281,20 @@ pub(crate) fn process_chunk(
         chunk.repro_cooldown = new_cd;
     }
 
-    // daily dormant slab compaction on isolated chunks
-    if is_day && chunk.hot.len() <= 2 {
-        for mind in &mut chunk.minds {
-            let _ = chunk
-                .slab
-                .demote_dormant(&mut mind.handles.episodes, &mut mind.handles.forward);
+    // daily dormant slab compaction and ground item aging
+    if is_day {
+        for item in &mut chunk.items {
+            item.age_ticks = item.age_ticks.saturating_add(TICKS_PER_DAY as u32);
+        }
+        if chunk.hot.len() <= 2 {
+            for mind in &mut chunk.minds {
+                let _ = chunk.slab.demote_dormant_with_hw(
+                    &mut mind.handles.episodes,
+                    &mut mind.handles.forward,
+                    &mut mind.ep_hw,
+                    &mut mind.fm_hw,
+                );
+            }
         }
     }
 

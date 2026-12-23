@@ -8,7 +8,7 @@ use crate::types::{
     RunIndex, RunMeta, SignalKind, TileGridDto, TileSampleDto, YearPeak, YearSummary,
 };
 use auton_core::{AblationConfig, ProfileKind};
-use auton_sim::{WorldArchive, YearlyPeakTelemetry, YearlySummary};
+use auton_sim::{ExtractedYear, WorldArchive, YearlyPeakTelemetry, YearlySummary};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -192,7 +192,7 @@ impl WorldStore {
         }
 
         // verify year exists in index
-        let (width, height, birth_parents, is_file) = {
+        let (width, height, birth_parents, is_dir) = {
             let idx = state
                 .index
                 .read()
@@ -204,171 +204,61 @@ impl WorldStore {
                 idx.meta.grid_width.min(u16::MAX as u32) as u16,
                 idx.meta.grid_height.min(u16::MAX as u32) as u16,
                 idx.birth_parents.clone(),
-                state.path.is_file(),
+                state.path.is_dir(),
             )
         };
 
-        let hydrated = if is_file {
+        let ext = if is_dir {
+            let snap_path = state.path.join(format!("year_{year:04}.zst"));
+            let blob = std::fs::read(&snap_path).map_err(TranslateError::Io)?;
+            WorldArchive::extract_keyframe_bytes(&blob, year, MAX_OVERVIEW_DIM)
+                .map_err(|e| TranslateError::Snapshot(e.to_string()))?
+        } else {
             let arch = WorldArchive::open_readonly(&state.path)
                 .map_err(|e| TranslateError::Sqlite(e.to_string()))?;
-            let ext = arch
-                .extract_year(year, MAX_OVERVIEW_DIM)
-                .map_err(|e| TranslateError::Snapshot(e.to_string()))?;
-            let agents: Vec<AgentYearRecord> = ext
-                .agents
-                .into_iter()
-                .map(|a| {
-                    let (parent_a, parent_b) = birth_parents
-                        .get(&a.id)
-                        .map(|&(pa, pb)| (Some(pa), pb))
-                        .unwrap_or((None, None));
-                    AgentYearRecord {
-                        id: a.id,
-                        x: a.x,
-                        y: a.y,
-                        z: a.z,
-                        age_ticks: a.age_ticks,
-                        genome: a.genome,
-                        body_mass_kg: a.body_mass_kg,
-                        thermal_pref_c: a.thermal_pref_c,
-                        homeothermy: a.homeothermy,
-                        affiliation_polarity: a.affiliation_polarity,
-                        offspring_investment: a.offspring_investment,
-                        repro_mode: match a.repro_mode {
-                            0 => ReproKind::AsexualFission,
-                            1 => ReproKind::Hermaphrodite,
-                            2 => ReproKind::MultiMatingType,
-                            _ => ReproKind::BinarySexual,
-                        },
-                        loco_mode: match a.loco_mode {
-                            0 => LocoKind::Terrestrial,
-                            1 => LocoKind::Amphibious,
-                            _ => LocoKind::Climbing,
-                        },
-                        signal_channel: match a.signal_channel {
-                            0 => SignalKind::Acoustic,
-                            1 => SignalKind::Chemical,
-                            2 => SignalKind::VisualDisplay,
-                            3 => SignalKind::Tactile,
-                            _ => SignalKind::ElectroMagnetic,
-                        },
-                        dialect_vec: a.dialect_vec,
-                        co_parent_id: parent_b,
-                        parent_a,
-                        parent_b,
-                        mounted_assembly: None,
-                        energy_frac: a.energy_frac,
-                        hydration: a.hydration,
-                        tissue_integrity: a.tissue_integrity,
-                        community_ids: Vec::new(),
-                    }
-                })
-                .collect();
-            let assemblies: Vec<AssemblyYearRecord> = ext
-                .assemblies
-                .into_iter()
-                .map(|a| AssemblyYearRecord {
-                    id: a.id,
-                    x_m: a.x_m,
-                    y_m: a.y_m,
-                    z_m: a.z_m,
-                    node_count: a.node_count,
-                    total_mass_kg: a.total_mass_kg,
-                    max_temp_c: a.max_temp_c,
-                    open_circuit_emf_v: a.open_circuit_emf_v,
-                    circuit_current_a: a.circuit_current_a,
-                    angular_vel_rad_s: a.angular_vel_rad_s,
-                    effective_wing_area_m2: a.effective_wing_area_m2,
-                    has_conductive_loop: a.has_conductive_loop,
-                    has_axle: a.has_axle,
-                    has_hollow: a.has_hollow,
-                    has_fluid: a.has_fluid,
-                })
-                .collect();
-            let samples: Vec<TileSampleDto> = ext
-                .tiles
-                .into_iter()
-                .map(|t| TileSampleDto {
-                    elev_m: t.elev_m,
-                    water_m: t.water_m,
-                    temp_c: t.temp_c,
-                    flora_kcal: t.flora_kcal,
-                    pathogen: t.pathogen,
-                    compaction: t.compaction,
-                    scent: t.scent,
-                    biome_id: t.biome_id,
-                    has_mark: t.has_mark,
-                })
-                .collect();
-            let tile_grid = Some(TileGridDto {
-                width: ext.grid_w,
-                height: ext.grid_h,
-                scale: ext.grid_scale,
-                samples,
-            });
-            let mut hyd = HydratedYear {
-                year,
-                width: ext.width,
-                height: ext.height,
-                agents,
-                assemblies,
-                tom_edges: ext.tom_edges,
-                lex_sets: ext.lex_sets,
-                communities: Vec::new(),
-                tile_grid,
-            };
-            let mut clusters = cluster_year(year, &hyd.agents, &hyd.tom_edges, &hyd.lex_sets);
-            // track lineage against already-cached years (bounded by year_cap)
-            let mut by_year: BTreeMap<u32, Vec<CommunityCluster>> = BTreeMap::new();
-            let mut agents_by_year: BTreeMap<u32, Vec<AgentYearRecord>> = BTreeMap::new();
-            if let Ok(lru) = state.year_lru.read() {
-                for (cy, chyd) in lru.iter() {
-                    if *cy < year {
-                        by_year.insert(*cy, chyd.communities.clone());
-                        agents_by_year.insert(*cy, chyd.agents.clone());
-                    }
-                }
-            }
-            if !by_year.is_empty() {
-                by_year.insert(year, clusters);
-                agents_by_year.insert(year, hyd.agents.clone());
-                let (_traj, transitions) =
-                    track_communities_across_years(&mut by_year, &agents_by_year);
-                clusters = by_year.remove(&year).unwrap_or_default();
-                if !transitions.is_empty()
-                    && let Ok(mut idx) = state.index.write()
-                {
-                    for tr in transitions {
-                        if !idx.community_transitions.contains(&tr) {
-                            idx.community_transitions.push(tr);
-                        }
-                    }
-                }
-            }
-            for c in &clusters {
-                for &aid in &c.members {
-                    if let Some(a) = hyd.agents.iter_mut().find(|x| x.id == aid)
-                        && !a.community_ids.contains(&c.id)
-                    {
-                        a.community_ids.push(c.id.clone());
-                    }
-                }
-            }
-            hyd.communities = clusters;
-            Arc::new(hyd)
-        } else {
-            Arc::new(HydratedYear {
-                year,
-                width,
-                height,
-                agents: Vec::new(),
-                assemblies: Vec::new(),
-                tom_edges: Vec::new(),
-                lex_sets: BTreeMap::new(),
-                communities: Vec::new(),
-                tile_grid: None,
-            })
+            arch.extract_year(year, MAX_OVERVIEW_DIM)
+                .map_err(|e| TranslateError::Snapshot(e.to_string()))?
         };
+        let mut hyd = extracted_to_hydrated(ext, &birth_parents, year, width, height);
+        let mut clusters = cluster_year(year, &hyd.agents, &hyd.tom_edges, &hyd.lex_sets);
+        // track lineage against already-cached years (bounded by year_cap)
+        let mut by_year: BTreeMap<u32, Vec<CommunityCluster>> = BTreeMap::new();
+        let mut agents_by_year: BTreeMap<u32, Vec<AgentYearRecord>> = BTreeMap::new();
+        if let Ok(lru) = state.year_lru.read() {
+            for (cy, chyd) in lru.iter() {
+                if *cy < year {
+                    by_year.insert(*cy, chyd.communities.clone());
+                    agents_by_year.insert(*cy, chyd.agents.clone());
+                }
+            }
+        }
+        if !by_year.is_empty() {
+            by_year.insert(year, clusters);
+            agents_by_year.insert(year, hyd.agents.clone());
+            let (_traj, transitions) =
+                track_communities_across_years(&mut by_year, &agents_by_year);
+            clusters = by_year.remove(&year).unwrap_or_default();
+            if !transitions.is_empty()
+                && let Ok(mut idx) = state.index.write()
+            {
+                for tr in transitions {
+                    if !idx.community_transitions.contains(&tr) {
+                        idx.community_transitions.push(tr);
+                    }
+                }
+            }
+        }
+        for c in &clusters {
+            for &aid in &c.members {
+                if let Some(a) = hyd.agents.iter_mut().find(|x| x.id == aid)
+                    && !a.community_ids.contains(&c.id)
+                {
+                    a.community_ids.push(c.id.clone());
+                }
+            }
+        }
+        hyd.communities = clusters;
+        let hydrated = Arc::new(hyd);
 
         let mut lru = state
             .year_lru
@@ -456,6 +346,118 @@ impl WorldStore {
         self.slot(slot)
             .and_then(|s| s.tile_lru.read().ok().map(|g| g.len()))
             .unwrap_or(0)
+    }
+}
+
+fn extracted_to_hydrated(
+    ext: ExtractedYear,
+    birth_parents: &BTreeMap<u64, (u64, Option<u64>)>,
+    year: u32,
+    fallback_w: u16,
+    fallback_h: u16,
+) -> HydratedYear {
+    let agents: Vec<AgentYearRecord> = ext
+        .agents
+        .into_iter()
+        .map(|a| {
+            let (parent_a, parent_b) = birth_parents
+                .get(&a.id)
+                .map(|&(pa, pb)| (Some(pa), pb))
+                .unwrap_or((None, None));
+            AgentYearRecord {
+                id: a.id,
+                x: a.x,
+                y: a.y,
+                z: a.z,
+                age_ticks: a.age_ticks,
+                genome: a.genome,
+                body_mass_kg: a.body_mass_kg,
+                thermal_pref_c: a.thermal_pref_c,
+                homeothermy: a.homeothermy,
+                affiliation_polarity: a.affiliation_polarity,
+                offspring_investment: a.offspring_investment,
+                repro_mode: match a.repro_mode {
+                    0 => ReproKind::AsexualFission,
+                    1 => ReproKind::Hermaphrodite,
+                    2 => ReproKind::MultiMatingType,
+                    _ => ReproKind::BinarySexual,
+                },
+                loco_mode: match a.loco_mode {
+                    0 => LocoKind::Terrestrial,
+                    1 => LocoKind::Amphibious,
+                    _ => LocoKind::Climbing,
+                },
+                signal_channel: match a.signal_channel {
+                    0 => SignalKind::Acoustic,
+                    1 => SignalKind::Chemical,
+                    2 => SignalKind::VisualDisplay,
+                    3 => SignalKind::Tactile,
+                    _ => SignalKind::ElectroMagnetic,
+                },
+                dialect_vec: a.dialect_vec,
+                co_parent_id: parent_b,
+                parent_a,
+                parent_b,
+                mounted_assembly: None,
+                energy_frac: a.energy_frac,
+                hydration: a.hydration,
+                tissue_integrity: a.tissue_integrity,
+                community_ids: Vec::new(),
+            }
+        })
+        .collect();
+    let assemblies: Vec<AssemblyYearRecord> = ext
+        .assemblies
+        .into_iter()
+        .map(|a| AssemblyYearRecord {
+            id: a.id,
+            x_m: a.x_m,
+            y_m: a.y_m,
+            z_m: a.z_m,
+            node_count: a.node_count,
+            total_mass_kg: a.total_mass_kg,
+            max_temp_c: a.max_temp_c,
+            open_circuit_emf_v: a.open_circuit_emf_v,
+            circuit_current_a: a.circuit_current_a,
+            angular_vel_rad_s: a.angular_vel_rad_s,
+            effective_wing_area_m2: a.effective_wing_area_m2,
+            has_conductive_loop: a.has_conductive_loop,
+            has_axle: a.has_axle,
+            has_hollow: a.has_hollow,
+            has_fluid: a.has_fluid,
+        })
+        .collect();
+    let samples: Vec<TileSampleDto> = ext
+        .tiles
+        .into_iter()
+        .map(|t| TileSampleDto {
+            elev_m: t.elev_m,
+            water_m: t.water_m,
+            temp_c: t.temp_c,
+            flora_kcal: t.flora_kcal,
+            pathogen: t.pathogen,
+            compaction: t.compaction,
+            scent: t.scent,
+            biome_id: t.biome_id,
+            has_mark: t.has_mark,
+        })
+        .collect();
+    let tile_grid = Some(TileGridDto {
+        width: ext.grid_w,
+        height: ext.grid_h,
+        scale: ext.grid_scale,
+        samples,
+    });
+    HydratedYear {
+        year,
+        width: if ext.width > 0 { ext.width } else { fallback_w },
+        height: if ext.height > 0 { ext.height } else { fallback_h },
+        agents,
+        assemblies,
+        tom_edges: ext.tom_edges,
+        lex_sets: ext.lex_sets,
+        communities: Vec::new(),
+        tile_grid,
     }
 }
 

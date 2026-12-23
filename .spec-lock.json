@@ -3,570 +3,576 @@
   "files": {
     "SPEC.md": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "48e24eb820dd3970f9802c87815063befb07917ae8d3f368f3e029acf72043f4",
       "size": 15880
     },
     "crates/auton-ca/src/assembly.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "f4f86705b76f152527e4ae1cfb46298b299c5b161ac5d4ab35f4bd7282f4a08c",
       "size": 27045
     },
     "crates/auton-ca/src/ecology.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "69d199fbb486edf0bebb01c2e998e54a7f7b7a522634792395aa519637e0720a",
       "size": 2288
     },
     "crates/auton-ca/src/element.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "ca6cfee20308c5d2a8aa6c71f49c4c60dca09ecaecbf7e6a2fcf105fcec3b82b",
       "size": 35500
     },
     "crates/auton-ca/src/geometry.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "a7be476ee95eaa4beaf51a56abcbb64b4aa343f2f9c20342e390d0633483c361",
       "size": 10009
     },
     "crates/auton-ca/src/grid.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
-      "sha256": "526f2cb2feb654b8c2c5925666ea9d8c17c7ac428f948be89fc7b483caf0ec18",
-      "size": 41262
+      "locked_at": "2026-12-23T15:26:23Z",
+      "sha256": "3808e600bb6298e04e51c3bac0108387b32543f96fe16377a7df8e593afd0b29",
+      "size": 44172
     },
     "crates/auton-ca/src/hpa.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "b783ade29f264af9981aa247717b09942fccd602301a40befc428667f19484f0",
       "size": 17748
     },
     "crates/auton-ca/src/lib.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "ed3a5ef00b627c1820639587d7bb9d5fa51bf5b31030779f55f8450abac06613",
       "size": 1220
     },
     "crates/auton-ca/tests/ebt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "81db3e51ce64a1ea83964e3bdae836e99ca9dd5830f555a2be7a0cab4f8b30e6",
       "size": 19780
     },
     "crates/auton-ca/tests/hardened_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "744c140a6c45f6142c1a3bb6af3fa868a74d900206a7cd800c1011ef3bf66413",
       "size": 10828
     },
     "crates/auton-ca/tests/pbt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "7ddb779c339f6e9132291444e96338a5ce72f8f96773809ca608593ea3400c0b",
       "size": 35170
     },
     "crates/auton-cli/src/args.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "0fc86bd85bc511d3e15bb329027be6d7cc5809381fb39693561945dcc7a3519a",
       "size": 18386
     },
     "crates/auton-cli/src/batch.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "8af0f98bf7b18a927903bb2deec212836c3d944ee772bc68850dfe91ce68b13d",
       "size": 13298
     },
     "crates/auton-cli/src/commands.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "113ec09c658ed456a6b3062d0c7044cc0572c90c82f6edabc6d1bc5987d28678",
       "size": 15674
     },
     "crates/auton-cli/src/error.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "5de77245872171402a03d40aeaff270a68c01ed199e0249f5dc21345df7db5d4",
       "size": 2054
     },
     "crates/auton-cli/src/main.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "c72b6d710629643f3f16a2a434acb4f35190a44cfd7c8825cd1345753119f023",
       "size": 1808
     },
     "crates/auton-cli/src/telemetry.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "76030974b2fbdc7bad99dc42c4548261eb47f14f9965d50cd5bcc648467b365c",
       "size": 3722
     },
     "crates/auton-cli/tests/ebt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "3fc2c842cdad6d1715a7624d1419bd98a2871869842cc56541c56eef9f12a491",
       "size": 8342
     },
     "crates/auton-cli/tests/hardened_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "e543164779cfba847e5936e2885bcb000b5a97091a9fa552f3de824ed21f7316",
       "size": 2724
     },
     "crates/auton-cli/tests/pbt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "ba9862153e4e8d2b27005b5fb13807f869c0d0fbcd02c3ef89b661b4951877c6",
       "size": 4350
     },
     "crates/auton-core/src/config.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "4138485afb6f014916a659d4e79d1944ee7e22e51aea5224b1cb6e948e6c779a",
       "size": 3928
     },
     "crates/auton-core/src/ids.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "9dc9644212d106c621eae23877663defc762461968083b31e45a7b0a00bdfa48",
       "size": 12064
     },
     "crates/auton-core/src/lib.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "59b5dc570b045879bf5c9639eeb8b2af0e7ee7b346a689bf7064855292120b3e",
       "size": 881
     },
     "crates/auton-core/src/math.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "45393ea3ad15877fb5fbe0045decbaac921a60c53f9c714c00a2ef557ed6e48f",
       "size": 4147
     },
     "crates/auton-core/src/rng.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "57446fb4ce496a94217a8dac4e7e9f37ecf190230ca60c31ff098dd25b4f194a",
       "size": 6574
     },
     "crates/auton-core/src/snapshot.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "cbd293983eecc614936ce0972febc25053c4eb5476eea72bac8a5536bce68725",
       "size": 9496
     },
     "crates/auton-core/src/time.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "5ed61735eb0f6adccf7ef5161643150692c7780762f764f2a6e23a02db9c3cb8",
       "size": 1972
     },
     "crates/auton-core/tests/ebt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "f4765cb7a959ac6348da05302c4e400ae1135eb177e5c37fe0b29a7adc7000c5",
       "size": 26838
     },
     "crates/auton-core/tests/hardened_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "0f65898eb7ee624afe2f05afe2cf164fd8780f84c73e9f5c49d1e6b504be991a",
       "size": 6275
     },
     "crates/auton-core/tests/pbt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "100822656339edf3959cecff165ac158e2858555e47dfd5994f52a20b3c5558a",
       "size": 29373
     },
     "crates/auton-gpu/src/engine.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "4f3df627e851191d6ab6cc2551b168ed4aac42751e1dfc47212bc0c60284f0fa",
       "size": 30024
     },
     "crates/auton-gpu/src/executor.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "e82597c540290067f7baaf4bf86c5307ed15e74b0089e87f966b9b0fc23c009b",
       "size": 1988
     },
     "crates/auton-gpu/src/lib.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "151eea2008469c71edc227019b0e605f7dd4e9e975766a56b2c815a5deb17455",
       "size": 503
     },
     "crates/auton-gpu/src/shaders/agent_body.wgsl": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "b3a191e7d8238a81a3d556f6878ad000f887757011ecac0423994083a271024b",
       "size": 4040
     },
     "crates/auton-gpu/src/shaders/ca_step.wgsl": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "8262c13fd00833d489b6a022df22443050146ad65e1eca80cdc07a16e330e8f7",
       "size": 7880
     },
     "crates/auton-gpu/src/types.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "b792ef25631af240b79acd687d79bc26d22763f26ead4aa5ca5e8f92a0bca265",
       "size": 14822
     },
     "crates/auton-gpu/tests/ebt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "2e5a1004030c9e43bd6c67a62d51ba6cc984daaeb56209f7d8598f8b15270d04",
       "size": 17621
     },
     "crates/auton-gpu/tests/pbt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "11cc1c8d2a099b01f52d772dc6e03c8b7808ba11ec3e0b7b7de792bb9246071d",
       "size": 12966
     },
     "crates/auton-mind/src/arena.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "5c3f5e14e9cb7b4836de174c24e9fe870f18f4f670b042cde985a8ccc9eba21f",
       "size": 9496
     },
     "crates/auton-mind/src/belief.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "be53be581bbda269e88ddb1c8ce72b5145d685b49a4c8383b0237aa5f38cd648",
       "size": 5063
     },
     "crates/auton-mind/src/empowerment.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "23b6bde0f11ee45cf426556f997d07c3a5a6cd4ab5f64a144a04354b84772ac7",
       "size": 10891
     },
     "crates/auton-mind/src/grammar.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "79c8e7db6c451a56af9004e3f8e2771fe492303830ec70780cf63a918dca23e6",
       "size": 11016
     },
     "crates/auton-mind/src/lib.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "dd5d414a101fede5b818cce5ca3bd293ff65cc3f71d3bf7f0eb490d9f19005d9",
       "size": 5409
     },
     "crates/auton-mind/src/options.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "edf231509218175bce6167d46310ff6aaeb3a36867a0768fe770c66f990a6dae",
       "size": 9789
     },
     "crates/auton-mind/src/slab.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "df34d12fa389331beef04a58a8cf90e336a70ea6d7cb03272c99646e591bcfd0",
       "size": 17985
     },
     "crates/auton-mind/src/social.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "b48e426462eabfdb6e98f6a026891198e0302e5506f6f57914bb86acfc3343ad",
       "size": 19171
     },
     "crates/auton-mind/src/wheel.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "c4e65a3bf2a4563f9f5f72c35e72ef56b1c1f25dbacc67e36daf3af240a6216c",
       "size": 3924
     },
     "crates/auton-mind/tests/ebt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "40d1d8c648138f0b84809a0e095b67c5c51a0fd7a2fc583e68afee14414f0e6d",
       "size": 34076
     },
     "crates/auton-mind/tests/hardened_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "9633c88bd25bfbbe9d4b3bfd794d9fe65ae3255cb05c017c189fb5fcd004176d",
       "size": 4517
     },
     "crates/auton-mind/tests/pbt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "88ca7d2cb331224c2eb3a7353e204b04ea3974eb3639c9a19401c3cb2a300256",
       "size": 28541
     },
     "crates/auton-sim/Cargo.toml": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "12a96d10b532fa968007a943c3c340bb9f8db094ff96ae33b2188cda4cf5eb27",
       "size": 654
     },
     "crates/auton-sim/src/archive/codec.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "40b6d1cf7c19ea4dca652f71af122a9d27b47882cf01b0f72a786ed6fd1f004e",
       "size": 10759
     },
     "crates/auton-sim/src/archive/mod.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "5583ad79928029906f8664454ff5a5efa4fd8719e8fa819c51192c19ace399f7",
       "size": 1228
     },
     "crates/auton-sim/src/archive/store.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "b189cba09b4285b76731f914f7843729c266d36e76eaae212588af9a2493d4e9",
       "size": 36166
     },
     "crates/auton-sim/src/chunk.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
-      "sha256": "07ada1f183601df5e9f7640a8f96681544e68da95b4adcc4091a82532a9ef3fc",
-      "size": 44198
+      "locked_at": "2026-12-23T15:26:23Z",
+      "sha256": "6eb3393cd394b6f5d7f9cc470161ee1fa418a58b3da8ff52fbb257aa460dfa43",
+      "size": 51552
     },
     "crates/auton-sim/src/lib.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
-      "sha256": "72ec8d462a211b401631e2cdfa72051dbcde4923dbbba4c6c01d1c7f4ee8e982",
-      "size": 1237
+      "locked_at": "2026-12-23T15:26:23Z",
+      "sha256": "7536306352e89fdae7d2aaf4c6e054117959d850768b3c6a7388b6a21309af1b",
+      "size": 1258
     },
     "crates/auton-sim/src/provenance.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "8b0a3780fe8da082f85b3e52fadc82ccfa2974ed6bfc14bd5472303346f5576c",
       "size": 6379
     },
     "crates/auton-sim/src/soundness.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "26855ab30303d16366395678494ee907f5980495329732a8668b1bde40a5f760",
       "size": 6105
     },
     "crates/auton-sim/src/types.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
-      "sha256": "78cae72012570d6c56644c15af60c5ff141a6468d5db1b4446d8ee2a656f565d",
-      "size": 28878
+      "locked_at": "2026-12-23T15:26:23Z",
+      "sha256": "f9abcecd729cd9f9efdb7f8222d166a06e53272d84e2838a74005597a574b319",
+      "size": 29318
     },
     "crates/auton-sim/src/world.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
-      "sha256": "45897d5f88bcc4313dbe0cc544cedc79d7187138ce47a3e8e01f023a4a0a3e9a",
-      "size": 74377
+      "locked_at": "2026-12-23T15:26:23Z",
+      "sha256": "fa5a4fb346393852a7e58489455698993eec6d1acc9b2bedab2e6aed66a3cc1e",
+      "size": 62595
+    },
+    "crates/auton-sim/src/world_telemetry.rs": {
+      "label": "stage-0",
+      "locked_at": "2026-12-23T15:26:23Z",
+      "sha256": "b130713b3b252f94db3e8c7642afee3275311551e88be89500b294822039eb4a",
+      "size": 16109
     },
     "crates/auton-sim/tests/ebt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "46cf80f401cd824acdfec1190b5f4ed0158c3ba0e3f9f31af48d487d26e6a78a",
       "size": 20313
     },
     "crates/auton-sim/tests/hardened_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "428d7f76089513cceaa8d2b74e7977c7f71bc26302189408bf9e23b1d23c5a97",
       "size": 8327
     },
     "crates/auton-sim/tests/pbt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "6528ef36b621a79a3bc96e35fdb23042fd208918ecb92f3163a859a1a9cd680f",
       "size": 9161
     },
     "crates/auton-translate/src/cluster.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "b0a40dac8c7bff94356463a03315d3b3b1c7f78dc70dd6a3bfffb1400e159e89",
       "size": 28571
     },
     "crates/auton-translate/src/compare.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "5de039e5312e244cc85865e8271a88b9b20b97518ab0c4b1546055455f9fdbd5",
       "size": 5374
     },
     "crates/auton-translate/src/export.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
-      "sha256": "569d4f91f14251bb1e9fc1516460d9afba46e356338e3f6fd5e06f7fc668b74d",
-      "size": 36332
+      "locked_at": "2026-12-23T15:26:23Z",
+      "sha256": "771caebb5ef05b8ac473c2ff9e7b832afe3ae8e00c8f1ad98f4da558074401a5",
+      "size": 36290
     },
     "crates/auton-translate/src/graphs.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "392c6916e203fdfff8eba1e11bda3c070e4728a417c7bed54b34a7ee90ed03fa",
       "size": 12116
     },
     "crates/auton-translate/src/lib.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "882f489c49df02ec535e3879bba1a2a9df6c1d908bf7133743c7c1624c3e43cb",
       "size": 1893
     },
     "crates/auton-translate/src/raster.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
-      "sha256": "f31a95c357f5127cea2d4e46188fcee06aeac57382523b00bc947cb9b2503281",
-      "size": 14658
+      "locked_at": "2026-12-23T15:26:23Z",
+      "sha256": "a8ec6586a5d174f586b61be9469bf874fddced2cb64a4d60c421144db00a2f21",
+      "size": 14788
     },
     "crates/auton-translate/src/server.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "b476faa95242e5faa384dfa56dda974f1b9d81baabf12b41bc4be66fc5094203",
       "size": 34757
     },
     "crates/auton-translate/src/store.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
-      "sha256": "e668dbb51871aeb05f3a3445b35e034ae82a30fd96e2851904062deee70660a8",
-      "size": 21910
+      "locked_at": "2026-12-23T15:26:23Z",
+      "sha256": "5bcda640a99cae7699173ce4877c1bf5a61b9b7cad55761e7889c9b503af21bc",
+      "size": 21219
     },
     "crates/auton-translate/src/svg.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "b93dbd43b083824a2ff315c6ad6b7c28abc1c32b3f342871b23dcc2d7028e390",
       "size": 5387
     },
     "crates/auton-translate/src/synopsis.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "46e519b1f94c7dfc8e1131350e5817417113634d8b76660a904e7cd380704842",
       "size": 9769
     },
     "crates/auton-translate/src/translate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "29d16ac7493a38a99070008b7184167bfdc351f2cc9536688f441413d1feed2f",
       "size": 9922
     },
     "crates/auton-translate/src/types.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "0e5fdfb467ac2321d355dccc02fe02f5653e9bcba17b9fed08487f19e4a75351",
       "size": 11340
     },
     "crates/auton-translate/tests/ebt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "c371fe2df239e6ba29f5062f4d2512e848cd1a6997ad4923060fd2462cdf6e44",
       "size": 22156
     },
     "crates/auton-translate/tests/hardened_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "3170c97760dcd4ff46efecd30e37da275241d76cc4f885c1ad5e7e9c5db3e3a1",
       "size": 12493
     },
     "crates/auton-translate/tests/pbt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "765f7e1ea1ea31035cb6554ca9e20dc9b08e75a00d0e5b0032a33a19515abccf",
       "size": 16315
     },
     "crates/auton-worldgen/src/climate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "ead09aa87bdc930e5eaac70017d4c661f4a1162e3e371b568c0c506f879d24ba",
       "size": 10377
     },
     "crates/auton-worldgen/src/hydrology.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "842e5ccad5ea923a20a17f9b61f91ef9e9e9aaf936aa51bcdf97804babfb07b5",
       "size": 10073
     },
     "crates/auton-worldgen/src/lib.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "1bb5d799fed68cb9b63dfcaaf81d6d5ad82cbd87fa23686f071070046c8185b1",
       "size": 2333
     },
     "crates/auton-worldgen/src/minerals.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "9c0a1082f42fa6236676e873c4fb6df90d336a6f69d52f73dc06b640066a20e0",
       "size": 15467
     },
     "crates/auton-worldgen/src/terrain.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "7e288ac1481f4049f5591ed7263ac31dad44abfc0268075d588176529ead9faf",
       "size": 8064
     },
     "crates/auton-worldgen/src/types.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "27e09a9a439aaca161299facaa006a29b619a3111f31bb742cefb5ba432b53ed",
       "size": 8656
     },
     "crates/auton-worldgen/tests/ebt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "22d31b06c5b9b3331dbe0628c0634de0a1b94d68a46d30e9919728a6e719e199",
       "size": 14411
     },
     "crates/auton-worldgen/tests/hardened_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "0742d863918338a5ef6d9802496d3fb57ae21d83f4466a0a981794252ee202d8",
       "size": 7309
     },
     "crates/auton-worldgen/tests/pbt_gate.rs": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "14b0c511b170257d32c00eed9118a1f0825e1ac8729944bbf69113b84b4542b3",
       "size": 12158
     },
     "specs/auton-ca/SPEC.md": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "59f2a2e125320ff61f60e44f222abc0c3799fbd6667e14469491e06ba0d86bd2",
       "size": 18916
     },
     "specs/auton-cli/SPEC.md": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "b88fa19a29b1298a5b09ab6dfb95e7ff679de801a015864577b6703ba4cc76bf",
       "size": 16878
     },
     "specs/auton-gpu/SPEC.md": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "25c6f56104c9608516452f31e44fd257902654a97cb8902514e9215d47bc7ce0",
       "size": 14307
     },
     "specs/auton-mind/SPEC.md": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "acff28ccb1f231b92d6afa4330f6643b6b0150b19e52e34013819f6c88a27fb7",
       "size": 21911
     },
     "specs/auton-sim/SPEC.md": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "12ac6221bad5338c055e367716024461ddea29e41d285e5a343ea46642ba06c1",
       "size": 22667
     },
     "specs/auton-translate/SPEC.md": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "7a8ea2325a0ad1cef557d7f73ee1a793dca429f43c98be63d1456f5610404378",
       "size": 22718
     },
     "specs/auton-worldgen/SPEC.md": {
       "label": "stage-0",
-      "locked_at": "2026-12-23T01:13:36Z",
+      "locked_at": "2026-12-23T15:26:23Z",
       "sha256": "eef8a18dbc455bba3e37a8c4fc2d70df097993b723966c1bea05d2c0f46ddd32",
       "size": 14580
     }
   },
-  "locked_at": "2026-12-23T01:13:36Z",
-  "updated_at": "2026-12-23T01:13:36Z",
+  "locked_at": "2026-12-23T15:26:23Z",
+  "updated_at": "2026-12-23T15:26:23Z",
   "version": 1
 }

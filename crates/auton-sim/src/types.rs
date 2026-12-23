@@ -666,6 +666,17 @@ impl WorldArchive {
         Ok(sim.extract_year_data(year, max_tile_dim))
     }
 
+    pub fn extract_keyframe_bytes(
+        blob: &[u8],
+        year: u32,
+        max_tile_dim: u32,
+    ) -> Result<ExtractedYear, ArchiveError> {
+        let kf = crate::archive::decode_keyframe_zst_inner(blob, ArchiveLimits::default())?;
+        let sim = crate::world::WorldSimInner::from_dynamic_keyframe(&kf)
+            .map_err(|e| ArchiveError::Codec(e.to_string()))?;
+        Ok(sim.extract_year_data(year, max_tile_dim))
+    }
+
     pub fn read_year_keyframe(&self, year: u32) -> Result<DynamicWorldKeyframe, ArchiveError> {
         self.inner.read_year_keyframe(year)
     }

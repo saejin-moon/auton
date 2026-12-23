@@ -7,6 +7,7 @@ mod provenance;
 mod soundness;
 mod types;
 mod world;
+mod world_telemetry;
 
 pub use types::{
     ARCHIVE_SCHEMA_VERSION, ASSEMBLY_REACH_M, ArchiveClimateMeta, ArchiveError, ArchiveLimits,

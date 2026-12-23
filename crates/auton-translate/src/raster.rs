@@ -157,8 +157,10 @@ pub fn render_raster_with_tile_meters(
     // stamp living assemblies onto structures / em_pulses layers using tile coords
     if matches!(layer, RasterLayer::Structures | RasterLayer::EmPulses) {
         for asm in &year_state.assemblies {
-            let tx = (asm.x_m / tm).max(0.0) as u32;
-            let ty = (asm.y_m / tm).max(0.0) as u32;
+            let xm = if asm.x_m.is_finite() { asm.x_m.max(0.0) } else { 0.0 };
+            let ym = if asm.y_m.is_finite() { asm.y_m.max(0.0) } else { 0.0 };
+            let tx = (xm / tm) as u32;
+            let ty = (ym / tm) as u32;
             let ox = (tx / scale).min(out_w - 1);
             let oy = (ty / scale).min(out_h - 1);
             let off = ((oy * out_w + ox) * 4) as usize;
