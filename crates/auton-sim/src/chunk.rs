@@ -499,7 +499,8 @@ pub(crate) fn process_chunk(
             + chunk.hot[i].tissue_integrity()
             - chunk.hot[i].pain();
 
-        let basal_burn = pheno.basal_kcal * age_scale * gest_scale * dt_days;
+        let sleep_scale = if chunk.hot[i].sleep_ticks > 0 { 0.60 } else { 1.0 };
+        let basal_burn = pheno.basal_kcal * age_scale * gest_scale * sleep_scale * dt_days;
         chunk.hot[i].energy_kcal = clamp_finite(chunk.hot[i].energy_kcal - basal_burn, 0.0, cap_kcal * 1.1);
         let mut hyd = clamp_finite(chunk.hot[i].hydration() - pheno.hyd_loss * dt_days, 0.0, 1.0);
 
@@ -578,7 +579,7 @@ pub(crate) fn process_chunk(
                 next_gest = 0.0;
                 if let Some(pos) = chunk.gestations.iter().position(|g| g.0 == id) {
                     let (_, fetal_g, partner) = chunk.gestations.swap_remove(pos);
-                    if n < 24 {
+                    if n < 32 {
                         out.births
                             .push((id, partner, ax, ay, fetal_g, chunk.minds[i].dialect_vec));
                     }
@@ -686,18 +687,25 @@ pub(crate) fn process_chunk(
 
         // choose motor primitive from real homeostatic drives + learned forward model
         let hungry = chunk.hot[i].energy_kcal < cap_kcal * 0.78;
+        let hungry_crit = chunk.hot[i].energy_kcal < cap_kcal * 0.45;
         let thirsty = hyd < 0.65;
-        let mut chosen_prim = if chunk.hot[i].sleep_ticks > 0 && chunk.hot[i].energy_kcal > cap_kcal * 0.25 {
+        let thirsty_crit = hyd < 0.35;
+        let can_drink = tile_water > 0.01 || tile_moisture > 0.18;
+        let can_mate_now = repro_ready
+            && n < 32
+            && !hungry_crit
+            && !thirsty_crit
+            && ((season_repro_signal > 0.20 && nearby_peer.is_some_and(|(_, d)| d <= 4))
+                || chunk.minds[i].genome.repro_mode() == ReproMode::AsexualFission);
+        let mut chosen_prim = if chunk.hot[i].sleep_ticks > 0 && !hungry && !thirsty {
             chunk.hot[i].sleep_ticks -= 1;
             MotorPrim::Rest
-        } else if (hungry && tile_flora > 10.0) || (thirsty && (tile_water > 0.01 || tile_moisture > 0.25)) {
+        } else if (hungry_crit && tile_flora > 10.0) || (thirsty_crit && can_drink) {
             MotorPrim::Ingest
-        } else if repro_ready
-            && n < 24
-            && ((season_repro_signal > 0.35 && nearby_peer.is_some_and(|(_, d)| d <= 2))
-                || chunk.minds[i].genome.repro_mode() == ReproMode::AsexualFission)
-        {
+        } else if can_mate_now {
             MotorPrim::Mate
+        } else if (hungry && tile_flora > 10.0) || (thirsty && can_drink) {
+            MotorPrim::Ingest
         } else if fatigue > 0.78 {
             MotorPrim::Rest
         } else if hungry || thirsty || repro_ready {
@@ -733,12 +741,12 @@ pub(crate) fn process_chunk(
 
         match chosen_prim {
             MotorPrim::Ingest => {
-                if thirsty && (tile_water > 0.01 || tile_moisture > 0.25) {
+                if thirsty && (tile_water > 0.01 || tile_moisture > 0.18) {
                     hyd = clamp_finite(hyd + 0.55 * dt_days.max(0.25), 0.0, 1.0);
                     chunk.hot[i].set_hydration(hyd);
                 }
                 if hungry && tile_flora > 1.0 {
-                    let target_bite = (pheno.basal_kcal * 2.5 * dt_days.max(0.25)).max(180.0);
+                    let target_bite = (pheno.basal_kcal * 3.5 * dt_days.max(0.4)).max(350.0);
                     let bite = target_bite
                         .min(tile_flora)
                         .min((cap_kcal - chunk.hot[i].energy_kcal).max(0.0));
@@ -766,7 +774,7 @@ pub(crate) fn process_chunk(
                         false
                     }
                 } else if let Some((pj, d)) = nearby_peer
-                    && d <= 2
+                    && d <= 4
                     && chunk.minds[i].genome.compatible_mate(&chunk.minds[pj].genome)
                 {
                     if let Ok(fetal) = Genome64::recombine(&chunk.minds[i].genome, &chunk.minds[pj].genome, &mut rng) {
@@ -919,6 +927,13 @@ pub(crate) fn process_chunk(
                 }
                 if thirsty {
                     sc += (nw * 3.0 + nm * 2.0).min(5.0);
+                }
+                if !hungry_crit && !thirsty_crit && let Some((pj, cur_d)) = nearby_peer {
+                    let (_, px, py, _) = positions[pj];
+                    let cand_d = manhattan_dist(cx_t, cy_t, px, py);
+                    if cand_d < cur_d {
+                        sc += if repro_ready { 2.5 } else { 0.6 };
+                    }
                 }
                 if abl.ablate_passes && dy < 0 {
                     sc -= 10.0;

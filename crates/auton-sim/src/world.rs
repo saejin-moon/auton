@@ -242,7 +242,12 @@ impl WorldSimInner {
         let h = grid.height;
         let center_x = w / 2;
         let center_y = h / 2;
-        let spread = (ENCOUNTER_INTERRUPT_DIST.min(w / 2).min(h / 2)).max(1);
+        let target_area = (initial_agents as f32 * 16.0).max((ENCOUNTER_INTERRUPT_DIST as f32 * 2.0).powi(2));
+        let spread = ((target_area.sqrt() * 0.5) as u16)
+            .max(ENCOUNTER_INTERRUPT_DIST)
+            .min(w / 2)
+            .min(h / 2)
+            .max(1);
 
         let mut spawn_rng = DetRng::new(config.world_seed, 0, 0x59A0_0001);
         for i in 0..initial_agents {
