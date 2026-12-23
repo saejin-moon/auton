@@ -41,6 +41,7 @@ impl TimingWheel {
         self.validate()?;
         let idx = (tick as usize) % self.buckets.len();
         let bucket = &mut self.buckets[idx];
+        let start_len = out.len();
         let mut keep = Vec::new();
         for (t, id) in bucket.drain(..) {
             if t == tick {
@@ -50,8 +51,19 @@ impl TimingWheel {
             }
         }
         *bucket = keep;
-        out.sort();
-        out.dedup();
+        let new_len = {
+            let suffix = &mut out[start_len..];
+            suffix.sort();
+            let mut w = 0;
+            for r in 0..suffix.len() {
+                if w == 0 || suffix[r] != suffix[w - 1] {
+                    suffix[w] = suffix[r];
+                    w += 1;
+                }
+            }
+            start_len + w
+        };
+        out.truncate(new_len);
         Ok(())
     }
 }
@@ -91,6 +103,7 @@ impl LocalWheel {
         self.validate()?;
         let idx = (tick as usize) % self.buckets.len();
         let bucket = &mut self.buckets[idx];
+        let start_len = out.len();
         let mut keep = Vec::new();
         for (t, slot) in bucket.drain(..) {
             if t == tick {
@@ -100,8 +113,19 @@ impl LocalWheel {
             }
         }
         *bucket = keep;
-        out.sort();
-        out.dedup();
+        let new_len = {
+            let suffix = &mut out[start_len..];
+            suffix.sort();
+            let mut w = 0;
+            for r in 0..suffix.len() {
+                if w == 0 || suffix[r] != suffix[w - 1] {
+                    suffix[w] = suffix[r];
+                    w += 1;
+                }
+            }
+            start_len + w
+        };
+        out.truncate(new_len);
         Ok(())
     }
 }

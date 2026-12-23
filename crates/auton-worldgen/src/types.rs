@@ -263,9 +263,9 @@ pub fn estimate_transient_bytes(width: u16, height: u16) -> u64 {
     if n == 0 {
         return 0;
     }
-    // flat buffers: uplift(4)+elev(4)+prev_elev(4)+area(4)+order(4)+d8_dir(1)+indegree(1)+meta_bits(1)+heap(4) = 27 b/cell
+    // flat buffers: uplift(4)+elev(4)+prev_elev(4)+area(4)+order(4)+d8_dir(1)+indegree(1)+meta_bits(1)+heap(8)+precip_q(1) = 32 b/cell
     // plus visited_bits bitset (1 bit/cell)
-    const PER_CELL_BYTES: u64 = 27;
+    const PER_CELL_BYTES: u64 = 32;
     let flat = n.saturating_mul(PER_CELL_BYTES);
     let visited = n.div_ceil(8);
     flat.saturating_add(visited).min(u64::MAX - 1)

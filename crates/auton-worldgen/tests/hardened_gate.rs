@@ -1,6 +1,6 @@
 //! mutation-hardening tests for `auton-worldgen`
 //!
-//! - m10 (`PER_CELL_BYTES: 27 -> 26`): killed by exact formula & limit tests
+//! - m10 (`PER_CELL_BYTES: 32 -> 31`): killed by exact formula & limit tests
 //! - m13 (`priority_flood_fill` `<=` vs `<`): private; checked via public drainage/sink invariants
 //! - m14 (`classify_biome` `<= 0.0` vs `< 0.0`): private; generated elevations skip `(-0.5, 0.5)`
 
@@ -8,7 +8,7 @@ use auton_worldgen::{
     Biome, WorldgenConfig, WorldgenError, WorldgenLimits, estimate_transient_bytes, generate_world,
 };
 
-const EXPECTED_PER_CELL_BYTES: u64 = 27;
+const EXPECTED_PER_CELL_BYTES: u64 = 32;
 
 #[test]
 fn m10_estimate_transient_bytes_exact_formula() {
@@ -42,13 +42,13 @@ fn m10_estimate_transient_bytes_exact_formula() {
         );
         assert_eq!(
             actual, expected,
-            "estimate_transient_bytes({w}, {h}) must equal 27*n + ceil(n/8)"
+            "estimate_transient_bytes({w}, {h}) must equal 32*n + ceil(n/8)"
         );
     }
 }
 
 #[test]
-fn m10_validate_with_limits_enforces_exact_27_byte_floor() {
+fn m10_validate_with_limits_enforces_exact_32_byte_floor() {
     for &(w, h) in &[(64u16, 64u16), (256u16, 256u16), (32768u16, 32768u16)] {
         let n = (w as u64) * (h as u64);
         let exact = n * EXPECTED_PER_CELL_BYTES + n.div_ceil(8);

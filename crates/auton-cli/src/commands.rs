@@ -27,7 +27,12 @@ use std::time::Instant;
 fn ensure_gpu_if_requested(backend: BackendArg) -> Result<(), CliError> {
     if backend == BackendArg::Gpu {
         match auton_gpu::GpuEngine::try_new() {
-            Ok(Some(_)) => Ok(()),
+            Ok(Some(_)) => {
+                eprintln!(
+                    "note: --backend gpu only probes the GPU adapter today; simulation ticks run on CPU Rayon"
+                );
+                Ok(())
+            }
             Ok(None) => Err(CliError::Simulation(
                 "explicit --backend gpu requested, but no hardware GPU adapter is available".into(),
             )),
@@ -165,49 +170,37 @@ pub(crate) fn run_sweep(
             context: format!("create snapshot directory {}", snap_dir.display()),
             message: e.to_string(),
         })?;
-        let mut snap_err: Option<CliError> = None;
-        let m = run_sweep_with_observer_backend(
-            cfg,
-            args.years,
-            initial_agents,
-            true,
-            backend,
-            None,
-            |yr, sim, s| {
-                if snap_err.is_some() {
-                    return;
+        let mut sim = WorldSim::new(cfg, initial_agents)
+            .map_err(|e| CliError::Simulation(e.to_string()))?;
+        let mut due_scratch = Vec::new();
+        for yr in 0..=args.years {
+            if yr > 0 {
+                let target_tick = (yr as u64).saturating_mul(TICKS_PER_YEAR);
+                while sim.tick().get() < target_tick {
+                    sim.step_tick_with_backend(true, backend, &mut due_scratch, None, None)
+                        .map_err(|e| CliError::Simulation(e.to_string()))?;
                 }
-                let path = snap_dir.join(format!("year_{yr:04}.zst"));
-                let write_res = sim
-                    .to_dynamic_keyframe()
-                    .map_err(|e| CliError::Snapshot(format!("year {yr} keyframe error: {e}")))
-                    .and_then(|kf| {
-                        save_snapshot(&path, &kf, 3).map_err(|e| {
-                            CliError::Snapshot(format!(
-                                "failed to save snapshot {}: {e}",
-                                path.display()
-                            ))
-                        })
-                    });
-                match write_res {
-                    Ok(()) => {
-                        if print_yearly {
-                            let suffix = format!(" snap={}", path.display());
-                            print_yearly_telemetry(yr, s, &suffix);
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!("error: {e}");
-                        snap_err = Some(e);
-                    }
-                }
-            },
-        )
-        .map_err(|e| CliError::Simulation(e.to_string()))?;
-        if let Some(err) = snap_err {
-            return Err(err);
+            }
+            let s = sim
+                .collect_yearly_summary(yr)
+                .map_err(|e| CliError::Simulation(e.to_string()))?;
+            let path = snap_dir.join(format!("year_{yr:04}.zst"));
+            let kf = sim
+                .to_dynamic_keyframe()
+                .map_err(|e| CliError::Snapshot(format!("year {yr} keyframe error: {e}")))?;
+            save_snapshot(&path, &kf, 3).map_err(|e| {
+                CliError::Snapshot(format!(
+                    "failed to save snapshot {}: {e}",
+                    path.display()
+                ))
+            })?;
+            if print_yearly {
+                let suffix = format!(" snap={}", path.display());
+                print_yearly_telemetry(yr, &s, &suffix);
+            }
         }
-        m
+        sim.collect_metrics()
+            .map_err(|e| CliError::Simulation(e.to_string()))?
     } else {
         run_sweep_with_observer_backend(
             cfg,

@@ -586,7 +586,7 @@ pub fn react_matter_pair(
 ) -> ReactionOutcome {
     let t_k = clamp_finite(temp_k, 1.0, 20_000.0);
     let voltage = clamp_finite(applied_voltage_v, 0.0, 100.0);
-    let ox_avail = clamp_finite(oxygen_available_g, 0.0, 1e6);
+    let mut ox_avail = clamp_finite(oxygen_available_g, 0.0, 1e6);
     let dt = clamp_finite(dt_s, 0.0, 3600.0);
 
     let mut out = ReactionOutcome {
@@ -622,15 +622,21 @@ pub fn react_matter_pair(
             let c_react = (fuel_c * rate).min(o_cap / 2.667);
             let o_react = c_react * 2.667;
             if c_react > 1e-4 && o_react > 1e-4 {
-                let mc = move_element_exact(a, &mut out.gas_evolved, Element::C, c_react);
-                let mo = move_element_exact(b, &mut out.gas_evolved, Element::O, o_react);
-                if mc > 0.0 || mo > 0.0 {
-                    out.net_heat_j += mc * 32_800.0; // 32.8 kj/g
-                    out.state_shift += clamp_finite(mc * 0.01, 0.0, 1.0);
+                let mut probe = out.gas_evolved;
+                if probe.try_add_element(Element::C as u8, c_react).is_ok()
+                    && probe.try_add_element(Element::O as u8, o_react).is_ok()
+                {
+                    let mc = move_element_exact(a, &mut out.gas_evolved, Element::C, c_react);
+                    let mo = move_element_exact(b, &mut out.gas_evolved, Element::O, o_react);
+                    ox_avail = (ox_avail - mo).max(0.0);
+                    if mc > 0.0 && mo > 0.0 {
+                        out.net_heat_j += mc * 32_800.0; // 32.8 kj/g
+                        out.state_shift += clamp_finite(mc * 0.01, 0.0, 1.0);
+                    }
                 }
             }
         }
-        if fuel_h > 0.0 && b.bond == BondPhase::Gas {
+        if fuel_h > 0.0 && b.bond == BondPhase::Gas && ox_avail > 0.0 {
             let o_rem = ox_avail.min(b.element_grams(Element::O));
             if o_rem > 0.0 {
                 // 2h2 + o2 -> 2h2o (mass ratio o/h = 8)
@@ -638,11 +644,17 @@ pub fn react_matter_pair(
                 let h_react = (fuel_h * rate).min(o_rem / 8.0);
                 let o_react = h_react * 8.0;
                 if h_react > 1e-4 && o_react > 1e-4 {
-                    let mh = move_element_exact(a, &mut out.gas_evolved, Element::H, h_react);
-                    let mo = move_element_exact(b, &mut out.gas_evolved, Element::O, o_react);
-                    if mh > 0.0 || mo > 0.0 {
-                        out.net_heat_j += mh * 120_000.0; // 120.0 kj/g
-                        out.state_shift += clamp_finite(mh * 0.01, 0.0, 1.0);
+                    let mut probe = out.gas_evolved;
+                    if probe.try_add_element(Element::H as u8, h_react).is_ok()
+                        && probe.try_add_element(Element::O as u8, o_react).is_ok()
+                    {
+                        let mh = move_element_exact(a, &mut out.gas_evolved, Element::H, h_react);
+                        let mo = move_element_exact(b, &mut out.gas_evolved, Element::O, o_react);
+                        ox_avail = (ox_avail - mo).max(0.0);
+                        if mh > 0.0 && mo > 0.0 {
+                            out.net_heat_j += mh * 120_000.0; // 120.0 kj/g
+                            out.state_shift += clamp_finite(mh * 0.01, 0.0, 1.0);
+                        }
                     }
                 }
             }
@@ -653,18 +665,24 @@ pub fn react_matter_pair(
     if t_k >= 750.0 && ox_avail > 0.0 && a.element_grams(Element::S) > 0.0 {
         let s_g = a.element_grams(Element::S);
         let o_src = if b.bond == BondPhase::Gas {
-            b.element_grams(Element::O)
+            ox_avail.min(b.element_grams(Element::O))
         } else {
             0.0
         };
-        let o_req = s_g * 0.5;
-        if o_src > 0.0 && o_req > 0.0 {
-            let ms = move_element_exact(a, &mut out.gas_evolved, Element::S, s_g * 0.25 * clamp_finite(dt, 0.0, 1.0));
-            let mo = move_element_exact(b, &mut out.gas_evolved, Element::O, ms.min(o_src));
-            if ms > 0.0 {
-                a.oxidation = clamp_finite(a.oxidation + 0.2, 0.0, 1.0);
-                out.net_heat_j += (ms + mo) * 4_500.0;
-                out.state_shift += 0.2;
+        let s_req = (s_g * 0.25 * clamp_finite(dt, 0.0, 1.0)).min(o_src);
+        let o_req = s_req;
+        if s_req > 1e-4 && o_req > 1e-4 {
+            let mut probe = out.gas_evolved;
+            if probe.try_add_element(Element::S as u8, s_req).is_ok()
+                && probe.try_add_element(Element::O as u8, o_req).is_ok()
+            {
+                let ms = move_element_exact(a, &mut out.gas_evolved, Element::S, s_req);
+                let mo = move_element_exact(b, &mut out.gas_evolved, Element::O, o_req);
+                if ms > 0.0 && mo > 0.0 {
+                    a.oxidation = clamp_finite(a.oxidation + 0.2, 0.0, 1.0);
+                    out.net_heat_j += (ms + mo) * 4_500.0;
+                    out.state_shift += 0.2;
+                }
             }
         }
     }
@@ -724,12 +742,18 @@ pub fn react_matter_pair(
         }
         let v_decomp = (props.oxide_gibbs_kj_mol_o2 / 386.0).max(0.5);
         if voltage >= v_decomp && (t_k >= 900.0 || target.bond == BondPhase::IonicBrine) {
+            let prev_ox = target.oxidation;
             let over_v = clamp_finite(voltage - v_decomp, 0.0, 20.0);
-            let delta_ox = clamp_finite(0.03 * over_v * dt, 0.0, target.oxidation);
-            target.oxidation = clamp_finite(target.oxidation - delta_ox, 0.0, 1.0);
+            let delta_ox = clamp_finite(0.03 * over_v * dt, 0.0, prev_ox);
+            target.oxidation = clamp_finite(prev_ox - delta_ox, 0.0, 1.0);
             let o_g = target.element_grams(Element::O);
-            if o_g > 0.0 {
-                let _ = move_element_exact(target, &mut out.gas_evolved, Element::O, o_g * delta_ox);
+            if o_g > 0.0 && prev_ox > 0.0 {
+                let _ = move_element_exact(
+                    target,
+                    &mut out.gas_evolved,
+                    Element::O,
+                    o_g * (delta_ox / prev_ox),
+                );
             }
             if target.oxidation < 0.2 {
                 target.bond = BondPhase::Metallic;

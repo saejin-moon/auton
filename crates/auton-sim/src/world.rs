@@ -72,6 +72,7 @@ pub struct WorldSnapshotPayload {
     pub chunks: Vec<ChunkState>,
     pub assemblies: Vec<StructuralAssembly>,
     pub active_ca_chunks: Vec<(u32, auton_ca::grid::ActiveChunk)>,
+    pub marks: Vec<(ChunkCoord, Vec<PhysicalMark>)>,
     pub counters: SimCounters,
     pub yearly_peaks: YearlyPeakTelemetry,
     pub pending_wakes: Vec<(u64, AgentId)>,
@@ -87,6 +88,7 @@ pub struct WorldHeaderPayload {
     pub assembly_pool: SlotPool<AssemblyMarker, ()>,
     pub assemblies: Vec<StructuralAssembly>,
     pub active_ca_chunks: Vec<(u32, auton_ca::grid::ActiveChunk)>,
+    pub marks: Vec<(ChunkCoord, Vec<PhysicalMark>)>,
     pub counters: SimCounters,
     pub yearly_peaks: YearlyPeakTelemetry,
     pub pending_wakes: Vec<(u64, AgentId)>,
@@ -386,6 +388,13 @@ impl WorldSimInner {
         h.update(&self.tick.get().to_le_bytes());
         h.update(&self.em_pulse_energy.to_bits().to_le_bytes());
         h.update(&(self.agent_pool.len() as u64).to_le_bytes());
+        h.update(&(self.item_pool.len() as u64).to_le_bytes());
+        h.update(&(self.assembly_pool.len() as u64).to_le_bytes());
+        h.update(&(self.pending_wakes.len() as u64).to_le_bytes());
+        for (id, wake) in &self.pending_wakes {
+            h.update(&id.to_u64().to_le_bytes());
+            h.update(&wake.to_le_bytes());
+        }
 
         let cnt_bytes = bincode::serialize(&self.counters)
             .map_err(|e| SimError::NonFiniteState { context: e.to_string() })?;
@@ -419,6 +428,33 @@ impl WorldSimInner {
                 }
                 h.update(&mind.recent_cp_ema.to_bits().to_le_bytes());
                 h.update(&mind.lex_len.to_le_bytes());
+                h.update(&mind.opt_mask.to_le_bytes());
+                h.update(&mind.tom_bloom.to_le_bytes());
+                h.update(&mind.fm_hw.to_le_bytes());
+                h.update(&mind.ep_hw.to_le_bytes());
+                for slot in [mind.salient_pos, mind.salient_neg] {
+                    match slot {
+                        Some((tile, val)) => {
+                            h.update(&[1u8]);
+                            h.update(&tile.x.to_le_bytes());
+                            h.update(&tile.y.to_le_bytes());
+                            h.update(&val.to_le_bytes());
+                        }
+                        None => {
+                            h.update(&[0u8]);
+                        }
+                    }
+                }
+            }
+            h.update(&(chunk.repro_cooldown.len() as u32).to_le_bytes());
+            for &cd in &chunk.repro_cooldown {
+                h.update(&cd.to_le_bytes());
+            }
+            h.update(&(chunk.gestations.len() as u32).to_le_bytes());
+            for (gid, genome, partner) in &chunk.gestations {
+                h.update(&gid.to_u64().to_le_bytes());
+                h.update(&genome.0);
+                h.update(&partner.map_or(0u64, AgentId::to_u64).to_le_bytes());
             }
             h.update(&(chunk.items.len() as u32).to_le_bytes());
             for item in &chunk.items {
@@ -838,10 +874,9 @@ impl WorldSimInner {
 
         all_marks.sort_by_key(|m| (m.y, m.x, m.motif_bits));
         for mark in all_marks {
-            if self.grid.add_physical_mark(mark).is_ok() {
-                self.counters.active_marks = self.counters.active_marks.saturating_add(1);
-            }
+            let _ = self.grid.add_physical_mark(mark);
         }
+        self.counters.active_marks = self.grid.marks.values().map(Vec::len).sum();
 
         all_migrations.sort_by_key(|m| m.id);
         for mut mig in all_migrations {
@@ -913,6 +948,8 @@ impl WorldSimInner {
                             parent_b.map_or(0, AgentId::to_u64),
                         );
                     }
+                } else {
+                    let _ = self.agent_pool.remove(child_id);
                 }
             }
         }
@@ -936,16 +973,33 @@ impl WorldSimInner {
         }
         if is_hour && !self.assemblies.is_empty() {
             let env = auton_ca::assembly::AssemblyEnv::default();
+            let inv_tm = if self.config.scale.tile_meters > 0.0 {
+                1.0 / self.config.scale.tile_meters
+            } else {
+                1.0
+            };
+            let max_x = f32::from(self.grid.width.saturating_sub(1));
+            let max_y = f32::from(self.grid.height.saturating_sub(1));
             for asm in &mut self.assemblies {
                 let rep = asm.step_si(&env, 600.0);
+                let ax = (asm.x_m * inv_tm).clamp(0.0, max_x) as u16;
+                let ay = (asm.y_m * inv_tm).clamp(0.0, max_y) as u16;
                 if rep.circuit_current_a.is_finite() && rep.circuit_current_a > self.counters.max_current_a {
                     self.counters.max_current_a = rep.circuit_current_a;
+                }
+                if rep.circuit_current_a.is_finite() && rep.circuit_current_a > self.yearly_peaks.max_current_a {
                     self.yearly_peaks.max_current_a = rep.circuit_current_a;
+                    self.yearly_peaks.max_current_x = ax;
+                    self.yearly_peaks.max_current_y = ay;
                     self.yearly_peaks.max_current_asm_id = Some(asm.id.to_u64());
                 }
                 if asm.z_m.is_finite() && asm.z_m > self.counters.max_altitude_m {
                     self.counters.max_altitude_m = asm.z_m;
+                }
+                if asm.z_m.is_finite() && asm.z_m > self.yearly_peaks.max_altitude_m {
                     self.yearly_peaks.max_altitude_m = asm.z_m;
+                    self.yearly_peaks.max_altitude_x = ax;
+                    self.yearly_peaks.max_altitude_y = ay;
                     self.yearly_peaks.max_altitude_asm_id = Some(asm.id.to_u64());
                 }
                 if rep.em_pulse.is_some() {
@@ -1001,6 +1055,12 @@ impl WorldSimInner {
             .enumerate()
             .filter_map(|(idx, opt)| opt.as_ref().map(|c| (idx as u32, c.clone())))
             .collect();
+        let marks: Vec<(ChunkCoord, Vec<PhysicalMark>)> = self
+            .grid
+            .marks
+            .iter()
+            .map(|(&coord, vec)| (coord, vec.clone()))
+            .collect();
         let payload_struct = WorldSnapshotPayload {
             tick: self.tick,
             agent_pool: self.agent_pool.clone(),
@@ -1009,6 +1069,7 @@ impl WorldSimInner {
             chunks: self.chunks.clone(),
             assemblies: self.assemblies.clone(),
             active_ca_chunks,
+            marks,
             counters: self.counters.clone(),
             yearly_peaks: self.yearly_peaks,
             pending_wakes: self.pending_wakes.iter().map(|(&id, &t)| (t, id)).collect(),
@@ -1026,6 +1087,15 @@ impl WorldSimInner {
     }
 
     pub fn from_dynamic_keyframe(kf: &DynamicWorldKeyframe) -> Result<Self, SimError> {
+        kf.config.validate().map_err(SimError::Config)?;
+        if u32::from(kf.grid_width) != kf.config.grid_width
+            || u32::from(kf.grid_height) != kf.config.grid_height
+        {
+            return Err(SimError::InvalidGridDimensions {
+                width: u32::from(kf.grid_width),
+                height: u32::from(kf.grid_height),
+            });
+        }
         let mut grid = build_deterministic_grid(&kf.config)?;
         let decoded: WorldSnapshotPayload = bincode::deserialize(&kf.payload)
             .map_err(|e| SimError::NonFiniteState { context: e.to_string() })?;
@@ -1040,6 +1110,7 @@ impl WorldSimInner {
                 grid.set_physics_bit(idx as usize, true);
             }
         }
+        grid.marks = decoded.marks.into_iter().collect();
 
         let mut wheel = TimingWheel::new(WHEEL_HORIZON)
             .map_err(|e| SimError::NonFiniteState { context: e.to_string() })?;
@@ -1091,6 +1162,12 @@ impl WorldSimInner {
             .enumerate()
             .filter_map(|(idx, opt)| opt.as_ref().map(|c| (idx as u32, c.clone())))
             .collect();
+        let marks: Vec<(ChunkCoord, Vec<PhysicalMark>)> = self
+            .grid
+            .marks
+            .iter()
+            .map(|(&coord, vec)| (coord, vec.clone()))
+            .collect();
         let hdr_payload = WorldHeaderPayload {
             tick: self.tick,
             agent_pool: self.agent_pool.clone(),
@@ -1098,6 +1175,7 @@ impl WorldSimInner {
             assembly_pool: self.assembly_pool.clone(),
             assemblies: self.assemblies.clone(),
             active_ca_chunks,
+            marks,
             counters: self.counters.clone(),
             yearly_peaks: self.yearly_peaks,
             pending_wakes: self.pending_wakes.iter().map(|(&id, &t)| (t, id)).collect(),
@@ -1137,6 +1215,21 @@ impl WorldSimInner {
         header: &SnapshotHeader,
         shards: &[crate::ShardData],
     ) -> Result<Self, ArchiveError> {
+        header
+            .config
+            .validate()
+            .map_err(|e| ArchiveError::Codec(e.to_string()))?;
+        if u32::from(header.grid_width) != header.config.grid_width
+            || u32::from(header.grid_height) != header.config.grid_height
+        {
+            return Err(ArchiveError::Codec(format!(
+                "header grid dimensions {}x{} do not match config {}x{}",
+                header.grid_width,
+                header.grid_height,
+                header.config.grid_width,
+                header.config.grid_height
+            )));
+        }
         let mut grid = build_deterministic_grid(&header.config)
             .map_err(|e| ArchiveError::Codec(e.to_string()))?;
         let hdr: WorldHeaderPayload = bincode::deserialize(&header.payload)
@@ -1151,6 +1244,7 @@ impl WorldSimInner {
                 grid.set_physics_bit(idx as usize, true);
             }
         }
+        grid.marks = hdr.marks.into_iter().collect();
 
         let mut chunks: Vec<ChunkState> = Vec::with_capacity(header.total_chunks as usize);
         let mut sorted_shards: Vec<&crate::ShardData> = shards.iter().collect();
@@ -1587,6 +1681,7 @@ where
 
     let y0 = sim.collect_yearly_summary(0)?;
     on_year(0, &sim, &y0);
+    sim.yearly_peaks = YearlyPeakTelemetry::default();
 
     let mut due_scratch = Vec::new();
     for year in 1..=years {
@@ -1603,6 +1698,7 @@ where
         }
         let summary = sim.collect_yearly_summary(year)?;
         on_year(year, &sim, &summary);
+        sim.yearly_peaks = YearlyPeakTelemetry::default();
     }
 
     if let Some(ref mut prov) = prov_opt {
@@ -1659,6 +1755,7 @@ where
         writer
             .send_year(0, y0.clone(), sim.yearly_peaks, payload, edges)
             .map_err(SimError::Archive)?;
+        sim.yearly_peaks = YearlyPeakTelemetry::default();
         on_year(0, &y0);
     }
 
@@ -1680,6 +1777,12 @@ where
                 Some(&mut prov),
                 None,
             )?;
+            if prov.inner.ram_len() >= 2048 {
+                let edges = prov.inner.drain_all();
+                writer
+                    .send_prov_batch(edges)
+                    .map_err(SimError::Archive)?;
+            }
             if opts.checkpoint_every_ticks > 0
                 && sim.tick.get().is_multiple_of(opts.checkpoint_every_ticks)
             {
@@ -1697,6 +1800,7 @@ where
         writer
             .send_year(year, summary.clone(), sim.yearly_peaks, payload, edges)
             .map_err(SimError::Archive)?;
+        sim.yearly_peaks = YearlyPeakTelemetry::default();
         on_year(year, &summary);
     }
 

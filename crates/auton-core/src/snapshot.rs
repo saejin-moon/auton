@@ -268,12 +268,7 @@ pub fn save_snapshot<T: Serialize>(
     })();
 
     if let Err(err) = write_result {
-        if let Err(cleanup_err) = std::fs::remove_file(&tmp_path) {
-            return Err(SnapshotError::CleanupFailed {
-                path: tmp_path,
-                source: cleanup_err,
-            });
-        }
+        let _ = std::fs::remove_file(&tmp_path);
         return Err(err);
     }
 

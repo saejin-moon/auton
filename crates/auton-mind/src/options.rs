@@ -114,8 +114,21 @@ impl TypedOption {
         (self.reward_q as f32) * (1.0 / 1024.0)
     }
     pub fn update_reward(&mut self, r: f32) {
-        let next = 0.8 * self.mean_reward() + 0.2 * clamp_finite(sanitize_f32(r, 0.0), -30.0, 30.0);
-        self.reward_q = (clamp_finite(sanitize_f32(next, 0.0), -31.99, 31.99) * 1024.0).round() as i16;
+        let prev_q = self.reward_q;
+        let prev = self.mean_reward();
+        let target = clamp_finite(sanitize_f32(r, 0.0), -30.0, 30.0);
+        let next = 0.8 * prev + 0.2 * target;
+        let mut next_q = (clamp_finite(sanitize_f32(next, 0.0), -31.99, 31.99) * 1024.0).round() as i16;
+        let target_q = (clamp_finite(target, -31.99, 31.99) * 1024.0).round() as i16;
+        // step toward target on ema rounding stall so reward can decay to 0
+        if next_q == prev_q && next_q != target_q {
+            if target_q < prev_q {
+                next_q = prev_q.saturating_sub(1);
+            } else if target_q > prev_q {
+                next_q = prev_q.saturating_add(1);
+            }
+        }
+        self.reward_q = next_q;
     }
     pub fn refresh_distinct(&mut self) {
         let len = self.step_len().min(MAX_OPTION_STEPS);
@@ -172,6 +185,7 @@ impl TypedOption {
             }
             2 if len > 1 => {
                 len -= 1;
+                self.steps[len..].fill(OptionStep::default());
             }
             _ => {
                 self.max_gas =

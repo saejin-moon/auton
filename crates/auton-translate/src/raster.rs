@@ -78,7 +78,58 @@ pub struct RasterOutput {
     pub rgba: Vec<u8>,
 }
 
+pub const DEFAULT_TILE_METERS: f32 = 4.0;
+
+fn normalize_tile_meters(tile_meters: f32) -> f32 {
+    if tile_meters.is_finite() && tile_meters > 0.0 {
+        tile_meters
+    } else {
+        DEFAULT_TILE_METERS
+    }
+}
+
+fn sample_culture_pixel(year_state: &HydratedYear, wx: f32, wy: f32, ox: u32, oy: u32) -> [u8; 4] {
+    let mut hits: Vec<[u8; 3]> = Vec::new();
+    for c in &year_state.communities {
+        if hits.len() >= 2 {
+            break;
+        }
+        let dx = wx - c.centroid.0;
+        let dy = wy - c.centroid.1;
+        let r = 8.0 + (c.members.len() as f32).sqrt() * 2.5;
+        if dx * dx + dy * dy <= r * r {
+            hits.push(cluster_color(&c.id).0);
+        }
+    }
+
+    match hits.len() {
+        0 => [18, 22, 28, 255],
+        1 => {
+            let bayer = BAYER_4X4[(oy & 3) as usize][(ox & 3) as usize];
+            let col = hits[0];
+            if bayer < 10 {
+                [col[0], col[1], col[2], 255]
+            } else {
+                [col[0] / 3, col[1] / 3, col[2] / 3, 255]
+            }
+        }
+        _ => {
+            let stripe = ((ox + oy) / 2) & 1;
+            let col = hits[stripe as usize];
+            [col[0], col[1], col[2], 255]
+        }
+    }
+}
+
 pub fn render_raster(year_state: &HydratedYear, layer: RasterLayer) -> RasterOutput {
+    render_raster_with_tile_meters(year_state, layer, DEFAULT_TILE_METERS)
+}
+
+pub fn render_raster_with_tile_meters(
+    year_state: &HydratedYear,
+    layer: RasterLayer,
+    tile_meters: f32,
+) -> RasterOutput {
     if layer == RasterLayer::Culture {
         return render_culture_raster(year_state);
     }
@@ -89,6 +140,7 @@ pub fn render_raster(year_state: &HydratedYear, layer: RasterLayer) -> RasterOut
     let scale = max_dim.div_ceil(MAX_OVERVIEW_DIM).max(1);
     let out_w = full_w.div_ceil(scale).max(1);
     let out_h = full_h.div_ceil(scale).max(1);
+    let tm = normalize_tile_meters(tile_meters);
 
     let mut rgba = vec![0u8; (out_w * out_h * 4) as usize];
 
@@ -102,11 +154,13 @@ pub fn render_raster(year_state: &HydratedYear, layer: RasterLayer) -> RasterOut
         }
     }
 
-    // stamp living assemblies onto structures / em_pulses layers
+    // stamp living assemblies onto structures / em_pulses layers using tile coords
     if matches!(layer, RasterLayer::Structures | RasterLayer::EmPulses) {
         for asm in &year_state.assemblies {
-            let ox = ((asm.x_m.max(0.0) as u32) / scale).min(out_w - 1);
-            let oy = ((asm.y_m.max(0.0) as u32) / scale).min(out_h - 1);
+            let tx = (asm.x_m / tm).max(0.0) as u32;
+            let ty = (asm.y_m / tm).max(0.0) as u32;
+            let ox = (tx / scale).min(out_w - 1);
+            let oy = (ty / scale).min(out_h - 1);
             let off = ((oy * out_w + ox) * 4) as usize;
             rgba[off] = 240;
             rgba[off + 1] = 200;
@@ -137,48 +191,9 @@ pub fn render_culture_raster(year_state: &HydratedYear) -> RasterOutput {
         let wy = (oy * scale) as f32;
         for ox in 0..out_w {
             let wx = (ox * scale) as f32;
-            let mut hits: Vec<[u8; 3]> = Vec::new();
-            for c in &year_state.communities {
-                if hits.len() >= 2 {
-                    break;
-                }
-                let dx = wx - c.centroid.0;
-                let dy = wy - c.centroid.1;
-                let r = 8.0 + (c.members.len() as f32).sqrt() * 2.5;
-                if dx * dx + dy * dy <= r * r {
-                    hits.push(cluster_color(&c.id).0);
-                }
-            }
-
+            let px = sample_culture_pixel(year_state, wx, wy, ox, oy);
             let off = ((oy * out_w + ox) * 4) as usize;
-            match hits.len() {
-                0 => {
-                    rgba[off..off + 4].copy_from_slice(&[18, 22, 28, 255]);
-                }
-                1 => {
-                    let bayer = BAYER_4X4[(oy & 3) as usize][(ox & 3) as usize];
-                    let col = hits[0];
-                    if bayer < 10 {
-                        rgba[off] = col[0];
-                        rgba[off + 1] = col[1];
-                        rgba[off + 2] = col[2];
-                        rgba[off + 3] = 255;
-                    } else {
-                        rgba[off] = col[0] / 3;
-                        rgba[off + 1] = col[1] / 3;
-                        rgba[off + 2] = col[2] / 3;
-                        rgba[off + 3] = 255;
-                    }
-                }
-                _ => {
-                    let stripe = ((ox + oy) / 2) & 1;
-                    let col = hits[stripe as usize];
-                    rgba[off] = col[0];
-                    rgba[off + 1] = col[1];
-                    rgba[off + 2] = col[2];
-                    rgba[off + 3] = 255;
-                }
-            }
+            rgba[off..off + 4].copy_from_slice(&px);
         }
     }
 
@@ -197,6 +212,17 @@ pub fn render_xyz_tile(
     tx: u32,
     ty: u32,
 ) -> Result<RasterOutput, TranslateError> {
+    render_xyz_tile_with_tile_meters(year_state, layer, z, tx, ty, DEFAULT_TILE_METERS)
+}
+
+pub fn render_xyz_tile_with_tile_meters(
+    year_state: &HydratedYear,
+    layer: RasterLayer,
+    z: u8,
+    tx: u32,
+    ty: u32,
+    tile_meters: f32,
+) -> Result<RasterOutput, TranslateError> {
     if z > MAX_XYZ_ZOOM {
         return Err(TranslateError::TileOutOfBounds { z, tx, ty });
     }
@@ -207,19 +233,47 @@ pub fn render_xyz_tile(
 
     let full_w = u32::from(year_state.width.max(1));
     let full_h = u32::from(year_state.height.max(1));
+    let total_px = dim as u64 * XYZ_TILE_PX as u64;
     let mut rgba = vec![0u8; (XYZ_TILE_PX * XYZ_TILE_PX * 4) as usize];
 
     for py in 0..XYZ_TILE_PX {
-        let wy = (((ty as u64 * XYZ_TILE_PX as u64 + py as u64) * full_h as u64)
-            / (dim as u64 * XYZ_TILE_PX as u64)) as u32;
+        let gy = ty as u64 * XYZ_TILE_PX as u64 + py as u64;
+        let wy_f = (gy as f32 * full_h as f32) / total_px as f32;
+        let wy = ((gy * full_h as u64) / total_px) as u32;
         let wy = wy.min(full_h - 1);
         for px in 0..XYZ_TILE_PX {
-            let wx = (((tx as u64 * XYZ_TILE_PX as u64 + px as u64) * full_w as u64)
-                / (dim as u64 * XYZ_TILE_PX as u64)) as u32;
+            let gx = tx as u64 * XYZ_TILE_PX as u64 + px as u64;
+            let wx_f = (gx as f32 * full_w as f32) / total_px as f32;
+            let wx = ((gx * full_w as u64) / total_px) as u32;
             let wx = wx.min(full_w - 1);
-            let col = sample_layer_pixel(year_state, layer, wx, wy, full_w, full_h);
+            let col = if layer == RasterLayer::Culture {
+                sample_culture_pixel(year_state, wx_f, wy_f, px, py)
+            } else {
+                sample_layer_pixel(year_state, layer, wx, wy, full_w, full_h)
+            };
             let off = ((py * XYZ_TILE_PX + px) * 4) as usize;
             rgba[off..off + 4].copy_from_slice(&col);
+        }
+    }
+
+    if matches!(layer, RasterLayer::Structures | RasterLayer::EmPulses) {
+        let tm = normalize_tile_meters(tile_meters);
+        let x0 = tx as u64 * XYZ_TILE_PX as u64;
+        let y0 = ty as u64 * XYZ_TILE_PX as u64;
+        for asm in &year_state.assemblies {
+            let wx = (asm.x_m / tm).max(0.0);
+            let wy = (asm.y_m / tm).max(0.0);
+            let gx = (wx * total_px as f32 / full_w as f32) as u64;
+            let gy = (wy * total_px as f32 / full_h as f32) as u64;
+            if gx >= x0 && gx < x0 + XYZ_TILE_PX as u64 && gy >= y0 && gy < y0 + XYZ_TILE_PX as u64 {
+                let px = (gx - x0) as u32;
+                let py = (gy - y0) as u32;
+                let off = ((py * XYZ_TILE_PX + px) * 4) as usize;
+                rgba[off] = 240;
+                rgba[off + 1] = 200;
+                rgba[off + 2] = 90;
+                rgba[off + 3] = 255;
+            }
         }
     }
 

@@ -929,7 +929,15 @@ impl DirtySparseGrid {
         });
         let list = self.marks.entry(c).or_default();
         if list.len() >= MAX_CHUNK_MARKS {
-            list.remove(0);
+            let mut min_idx = 0usize;
+            let mut min_q = u16::MAX;
+            for (i, m) in list.iter().enumerate() {
+                if m.intensity_q < min_q {
+                    min_q = m.intensity_q;
+                    min_idx = i;
+                }
+            }
+            list.remove(min_idx);
         }
         list.push(mark);
         Ok(())
@@ -1011,10 +1019,22 @@ impl DirtySparseGrid {
             let cy_count = self.chunks_y as usize;
 
             for &idx in &active_indices {
+                let cc = {
+                    let Some(ch) = self.active_chunks[idx].as_ref() else {
+                        continue;
+                    };
+                    ch.coord
+                };
+                let dest_east_loaded = (cc.cx as usize) + 1 < cx_count
+                    && (cc.cy as usize) < cy_count
+                    && self.active_chunks[self.chunk_index(ChunkCoord {
+                        cx: cc.cx + 1,
+                        cy: cc.cy,
+                    })]
+                    .is_some();
                 let Some(ch) = self.active_chunks[idx].as_mut() else {
                     continue;
                 };
-                let cc = ch.coord;
                 let bx = (cc.cx as usize) * CHUNK_DIM;
                 let by = (cc.cy as usize) * CHUNK_DIM;
 
@@ -1047,8 +1067,8 @@ impl DirtySparseGrid {
                     }
                 }
 
-                // queue small deterministic seam flux to east neighbor
-                if (cc.cx as usize) + 1 < cx_count && (cc.cy as usize) < cy_count {
+                // queue small deterministic seam flux to east neighbor only when loaded
+                if dest_east_loaded {
                     let dest = ChunkCoord {
                         cx: cc.cx + 1,
                         cy: cc.cy,
@@ -1090,8 +1110,15 @@ impl DirtySparseGrid {
                 if let Some(d_ch) = self.active_chunks[d_idx].as_mut() {
                     let d_li = (f.dest_ly as usize) * CHUNK_DIM + (f.dest_lx as usize);
                     let dw = sanitize_f32(f32::from_bits(f.water_bits), 0.0).max(0.0);
-                    d_ch.hot.water_depth_m[d_li] =
-                        clamp_finite(d_ch.hot.water_depth_m[d_li] + dw, 0.0, 100.0);
+                    let prev_w = sanitize_f32(d_ch.hot.water_depth_m[d_li], 0.0).max(0.0);
+                    let new_w = clamp_finite(prev_w + dw, 0.0, 100.0);
+                    if dw > 0.0 && new_w > 0.0 {
+                        let in_t = sanitize_f32(f32::from_bits(f.temp_bits), 0.0);
+                        let cur_t = sanitize_f32(d_ch.hot.temperature_c[d_li], in_t);
+                        d_ch.hot.temperature_c[d_li] =
+                            clamp_finite((cur_t * prev_w + in_t * dw) / (prev_w + dw), -100.0, 300.0);
+                    }
+                    d_ch.hot.water_depth_m[d_li] = new_w;
                 }
             }
         }
@@ -1099,6 +1126,7 @@ impl DirtySparseGrid {
         if is_day {
             peaks.has_day_peaks = true;
             peaks.max_temp_c = f32::NEG_INFINITY;
+            let mut sleep_indices = Vec::new();
             for &idx in &active_indices {
                 let Some(ch) = self.active_chunks[idx].as_mut() else {
                     continue;
@@ -1141,6 +1169,12 @@ impl DirtySparseGrid {
                     }
                 }
                 ch.dirty_ticks_remaining = ch.dirty_ticks_remaining.saturating_sub(1);
+                if ch.dirty_ticks_remaining == 0 {
+                    sleep_indices.push(idx);
+                }
+            }
+            for idx in sleep_indices {
+                self.set_physics_bit(idx, false);
             }
             if !peaks.max_temp_c.is_finite() {
                 peaks.max_temp_c = 0.0;

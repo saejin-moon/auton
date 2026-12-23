@@ -502,6 +502,29 @@ impl MindSlab {
         }
         Ok(())
     }
+    /// demote dormant slabs and clamp high-water marks to the shrunk slice lengths
+    pub fn demote_dormant_with_hw(
+        &mut self,
+        ep_h: &mut SlabHandle,
+        fm_h: &mut SlabHandle,
+        ep_hw: &mut u16,
+        fm_hw: &mut u16,
+    ) -> Result<(), SlabError> {
+        self.demote_dormant(ep_h, fm_h)?;
+        if !ep_h.is_null() {
+            let ep_len = self.episodes.slice(*ep_h)?.len() as u16;
+            *ep_hw = (*ep_hw).min(ep_len);
+        } else {
+            *ep_hw = 0;
+        }
+        if !fm_h.is_null() {
+            let fm_len = self.forward.slice(*fm_h)?.len() as u16;
+            *fm_hw = (*fm_hw).min(fm_len);
+        } else {
+            *fm_hw = 0;
+        }
+        Ok(())
+    }
     pub fn validate(&self) -> Result<(), SlabError> {
         self.episodes.validate()?;
         self.forward.validate()?;

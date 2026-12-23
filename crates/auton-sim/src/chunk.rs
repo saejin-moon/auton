@@ -598,6 +598,7 @@ pub(crate) fn process_chunk(
 
         if integrity <= 0.0 {
             chunk.hot[i].set_alive(false);
+            chunk.gestations.retain(|g| g.0 != id);
             remove_mask[i] = true;
             pending_free.push(chunk.minds[i].handles);
             out.dead.push((id, t));
@@ -774,6 +775,7 @@ pub(crate) fn process_chunk(
                         false
                     }
                 } else if let Some((pj, d)) = nearby_peer
+                    && !remove_mask[pj]
                     && d <= 4
                     && chunk.minds[i].genome.compatible_mate(&chunk.minds[pj].genome)
                 {
@@ -794,7 +796,7 @@ pub(crate) fn process_chunk(
                 }
             }
             MotorPrim::EmitSignal => {
-                if !abl.ablate_signals && let Some((pj, _)) = nearby_peer {
+                if !abl.ablate_signals && let Some((pj, _)) = nearby_peer && !remove_mask[pj] {
                     out.signal_exchanges = out.signal_exchanges.saturating_add(1);
                     if !abl.ablate_affiliation {
                         out.social_contacts = out.social_contacts.saturating_add(1);
@@ -962,13 +964,30 @@ pub(crate) fn process_chunk(
             + chunk.hot[i].tissue_integrity()
             - chunk.hot[i].pain();
         let homeo_delta = post_homeo - prev_homeo;
+        let post_in_chunk = (nx as usize) / CHUNK_DIM == chunk.cx as usize
+            && (ny as usize) / CHUNK_DIM == chunk.cy as usize;
+        let post_flora = if post_in_chunk {
+            let pli = ((ny as usize) % CHUNK_DIM) * CHUNK_DIM + ((nx as usize) % CHUNK_DIM);
+            local_flora_remaining[pli]
+        } else {
+            query_local_tile(
+                chunk.cx,
+                chunk.cy,
+                nx as usize,
+                ny as usize,
+                base,
+                ca,
+                seasonal_temp_offset_c,
+            )
+            .3
+        };
         let (post_ctx, _) = quantize_context_and_external(
             chunk.hot[i].energy_kcal / cap_kcal,
             chunk.hot[i].hydration(),
             tile_temp_c - pheno.thermal_pref_c,
             chunk.hot[i].pain(),
             chunk.hot[i].fatigue(),
-            local_flora_remaining[li],
+            post_flora,
             nearby_count,
             u8::from(chunk.hot[i].has_held_item()),
             tile_temp_c,

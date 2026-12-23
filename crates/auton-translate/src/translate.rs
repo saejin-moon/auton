@@ -72,14 +72,14 @@ pub fn format_symbol_hex(bits: u64) -> String {
 
 pub fn biome_name(id: u8) -> &'static str {
     match id {
-        0 => "open water",
-        1 => "tidal basin",
-        2 => "wetland marsh",
-        3 => "alluvial plain",
-        4 => "temperate forest",
-        5 => "arid steppe",
-        6 => "alpine ridge",
-        7 => "cold tundra",
+        0 => "PelagicOcean",
+        1 => "WetlandBasin",
+        2 => "MesicGrassland",
+        3 => "DenseCanopy",
+        4 => "AridBarrens",
+        5 => "BorealTaiga",
+        6 => "Montane",
+        7 => "AlpineTundra",
         _ => "mixed terrain",
     }
 }
@@ -101,6 +101,7 @@ pub fn stratum_name(id: u8) -> &'static str {
 pub fn element_symbol(id: u8) -> &'static str {
     match id {
         1 => "H",
+        3 => "Li",
         6 => "C",
         7 => "N",
         8 => "O",
@@ -108,15 +109,21 @@ pub fn element_symbol(id: u8) -> &'static str {
         12 => "Mg",
         13 => "Al",
         14 => "Si",
+        15 => "P",
         16 => "S",
         17 => "Cl",
         19 => "K",
         20 => "Ca",
+        22 => "Ti",
         26 => "Fe",
+        27 => "Co",
+        28 => "Ni",
         29 => "Cu",
         30 => "Zn",
         47 => "Ag",
+        50 => "Sn",
         79 => "Au",
+        82 => "Pb",
         _ => "X",
     }
 }

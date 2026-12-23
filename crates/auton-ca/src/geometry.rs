@@ -257,8 +257,13 @@ impl PhysicalMark {
         let dt = clamp_finite(dt_days, 0.0, 10_000.0);
         let rate = self.decay_rate_per_day() * (1.0 + 2.5 * moist);
         let factor = expf(-rate * dt);
-        let next_f = (self.intensity_q as f32) * factor;
-        let next_q = clamp_finite(next_f.round(), 0.0, self.intensity_q as f32) as u16;
+        let prev_q = self.intensity_q;
+        let next_f = (prev_q as f32) * factor;
+        let mut next_q = clamp_finite(next_f.round(), 0.0, prev_q as f32) as u16;
+        // prevent hard-stone rounding stall above deletion threshold
+        if rate > 0.0 && dt > 0.0 && next_q == prev_q && prev_q > 0 {
+            next_q -= 1;
+        }
         self.intensity_q = next_q;
         self.intensity_q > 655
     }

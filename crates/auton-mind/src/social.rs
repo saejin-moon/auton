@@ -409,7 +409,11 @@ fn clamp_i8_delta(cur: i8, delta: f32) -> i8 {
 
 #[inline]
 fn clamp_u8_delta(cur: u8, delta: f32) -> u8 {
-    let next = clamp_finite((cur as f32) * (1.0 / 255.0) + delta, 0.0, 1.0);
+    let next = clamp_finite(
+        sanitize_f32((cur as f32) * (1.0 / 255.0) + sanitize_f32(delta, 0.0), 0.0),
+        0.0,
+        1.0,
+    );
     (next * 255.0).round() as u8
 }
 

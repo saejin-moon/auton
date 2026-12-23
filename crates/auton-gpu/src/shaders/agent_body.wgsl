@@ -123,7 +123,9 @@ fn agent_body_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let crisis = a.energy_kcal < (0.32 * cap) || a.hydration < 0.30 || a.integrity < 0.55;
     let special = (a.flags_stride & SPECIAL_WAKE_MASK) != 0u;
     let wake_phase = (a.flags_stride >> 8u) & 0xFFu;
-    let periodic = ((params.tick_lo + wake_phase) % params.wake_period) == 0u;
+    let t_mod = params.tick_lo % params.wake_period;
+    let p_mod = wake_phase % params.wake_period;
+    let periodic = (t_mod == 0u && p_mod == 0u) || (p_mod != 0u && t_mod == params.wake_period - p_mod);
 
     if (crisis || special || periodic) {
         emit_wake(i);

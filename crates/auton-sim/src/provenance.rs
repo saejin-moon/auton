@@ -126,16 +126,20 @@ impl ProvenanceRingInner {
 
         if self.ring.len() >= self.capacity
             && let Some(evicted) = self.ring.pop_front()
-            && self.db.is_some()
         {
-            if self.pending_spill.len() >= MAX_PENDING_SPILL {
-                let drop_count = (MAX_PENDING_SPILL / 4).max(1).min(self.pending_spill.len());
-                self.pending_spill.drain(0..drop_count);
-                self.spill_drops = self.spill_drops.saturating_add(drop_count as u64);
-            }
-            self.pending_spill.push(evicted);
-            if self.pending_spill.len() >= 1024 {
-                let _ = self.flush_spill();
+            if self.db.is_some() {
+                if self.pending_spill.len() >= MAX_PENDING_SPILL {
+                    let drop_count = (MAX_PENDING_SPILL / 4).max(1).min(self.pending_spill.len());
+                    self.pending_spill.drain(0..drop_count);
+                    self.spill_drops = self.spill_drops.saturating_add(drop_count as u64);
+                }
+                self.pending_spill.push(evicted);
+                if self.pending_spill.len() >= 1024 {
+                    let _ = self.flush_spill();
+                }
+            } else {
+                // dropped edge because no backing db is attached
+                self.spill_drops = self.spill_drops.saturating_add(1);
             }
         }
         self.ring.push_back((edge_id, edge));

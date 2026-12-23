@@ -803,15 +803,19 @@ impl WorldArchiveInner {
 
     pub fn resume_latest_sim(&self) -> Result<(WorldSimInner, u32, u64, bool), ArchiveError> {
         let years = self.read_years()?;
-        let latest_year = *years.last().ok_or(ArchiveError::EmptyArchive)?;
+        let latest_year_opt = years.last().copied();
 
-        if let Some((ckpt_tick, ckpt_year, blob)) = self.read_checkpoint()?
-            && ckpt_tick > (latest_year as u64).saturating_mul(TICKS_PER_YEAR)
-        {
-            let sim = crate::world::decode_checkpoint_to_sim(&blob)?;
-            return Ok((sim, ckpt_year, ckpt_tick, true));
+        if let Some((ckpt_tick, ckpt_year, blob)) = self.read_checkpoint()? {
+            let year_floor = latest_year_opt
+                .map(|y| (y as u64).saturating_mul(TICKS_PER_YEAR))
+                .unwrap_or(0);
+            if latest_year_opt.is_none() || ckpt_tick > year_floor {
+                let sim = crate::world::decode_checkpoint_to_sim(&blob)?;
+                return Ok((sim, ckpt_year, ckpt_tick, true));
+            }
         }
 
+        let latest_year = latest_year_opt.ok_or(ArchiveError::EmptyArchive)?;
         let header = self.read_year_header(latest_year)?;
         let shards = self.read_year_shards(latest_year, None)?;
         let sim = WorldSimInner::hydrate_from_header_and_shards(&header, &shards)?;

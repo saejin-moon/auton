@@ -1,7 +1,7 @@
 //! read-only `WorldStore` with lazy archive hydration and bounded lru caches
 
 use crate::TranslateError;
-use crate::cluster::cluster_year;
+use crate::cluster::{CommunityCluster, cluster_year, track_communities_across_years};
 use crate::raster::MAX_OVERVIEW_DIM;
 use crate::types::{
     AgentYearRecord, AssemblyYearRecord, ClimateSummary, HydratedYear, LocoKind, ReproKind,
@@ -11,7 +11,6 @@ use auton_core::{AblationConfig, ProfileKind};
 use auton_sim::{WorldArchive, YearlyPeakTelemetry, YearlySummary};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
@@ -72,19 +71,12 @@ impl SlotState {
             tile_cap: tile_cap.max(1),
         })
     }
-
-    fn is_wal_present(&self) -> bool {
-        let mut wal_os: OsString = self.path.as_os_str().to_os_string();
-        wal_os.push("-wal");
-        Path::new(&wal_os).exists()
-    }
 }
 
 /// lazy read-only store for sqlite archives (and optional compare slot) with bounded lru caches
 pub struct WorldStore {
     primary: SlotState,
     compare: Option<SlotState>,
-    #[allow(dead_code)]
     config: StoreConfig,
 }
 
@@ -150,10 +142,13 @@ impl WorldStore {
         }
     }
 
-    /// returns `(latest_year, is_live_or_refreshed)`
+    pub fn max_tile_zoom(&self) -> u8 {
+        self.config.max_tile_zoom
+    }
+
+    /// returns `(latest_year, changed)`
     pub fn refresh(&self, slot: RunSlot) -> Result<(u32, bool), TranslateError> {
         let state = self.slot(slot).ok_or(TranslateError::CompareUnavailable)?;
-        let is_live = state.is_wal_present();
         let fresh = if state.path.is_dir() {
             load_index_from_dir(&state.path)?
         } else {
@@ -167,8 +162,14 @@ impl WorldStore {
                 .map_err(|_| TranslateError::LockPoisoned("slot.index"))?;
             let prev = guard.latest_year().unwrap_or(0);
             *guard = fresh;
-            latest != prev || is_live
+            latest != prev
         };
+        if let Ok(mut ylru) = state.year_lru.write() {
+            ylru.clear();
+        }
+        if let Ok(mut tlru) = state.tile_lru.write() {
+            tlru.clear();
+        }
         Ok((latest, changed))
     }
 
@@ -316,7 +317,34 @@ impl WorldStore {
                 communities: Vec::new(),
                 tile_grid,
             };
-            let clusters = cluster_year(year, &hyd.agents, &hyd.tom_edges, &hyd.lex_sets);
+            let mut clusters = cluster_year(year, &hyd.agents, &hyd.tom_edges, &hyd.lex_sets);
+            // track lineage against already-cached years (bounded by year_cap)
+            let mut by_year: BTreeMap<u32, Vec<CommunityCluster>> = BTreeMap::new();
+            let mut agents_by_year: BTreeMap<u32, Vec<AgentYearRecord>> = BTreeMap::new();
+            if let Ok(lru) = state.year_lru.read() {
+                for (cy, chyd) in lru.iter() {
+                    if *cy < year {
+                        by_year.insert(*cy, chyd.communities.clone());
+                        agents_by_year.insert(*cy, chyd.agents.clone());
+                    }
+                }
+            }
+            if !by_year.is_empty() {
+                by_year.insert(year, clusters);
+                agents_by_year.insert(year, hyd.agents.clone());
+                let (_traj, transitions) =
+                    track_communities_across_years(&mut by_year, &agents_by_year);
+                clusters = by_year.remove(&year).unwrap_or_default();
+                if !transitions.is_empty()
+                    && let Ok(mut idx) = state.index.write()
+                {
+                    for tr in transitions {
+                        if !idx.community_transitions.contains(&tr) {
+                            idx.community_transitions.push(tr);
+                        }
+                    }
+                }
+            }
             for c in &clusters {
                 for &aid in &c.members {
                     if let Some(a) = hyd.agents.iter_mut().find(|x| x.id == aid)
@@ -363,6 +391,10 @@ impl WorldStore {
         F: FnOnce() -> Result<Vec<u8>, TranslateError>,
     {
         let state = self.slot(slot).ok_or(TranslateError::CompareUnavailable)?;
+        let (_, _, z, tx, ty) = key;
+        if z > self.config.max_tile_zoom {
+            return Err(TranslateError::TileOutOfBounds { z, tx, ty });
+        }
 
         {
             let mut lru = state

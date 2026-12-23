@@ -345,7 +345,7 @@ pub fn build_culture_network(year_state: &HydratedYear, year: u32) -> CultureNet
             edges.push(GraphEdge {
                 source: format!("c:{cid}"),
                 target: format!("s:{bits_hex}"),
-                kind: "shared_symbol".to_string(),
+                kind: "uses_symbol".to_string(),
                 weight: bearers as f32,
                 reason: format!("bearers={bearers}"),
             });

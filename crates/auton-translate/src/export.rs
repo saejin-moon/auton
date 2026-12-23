@@ -501,14 +501,24 @@ fn export_provenance_table(
     let mut total_rows = 0usize;
     let batch_cap = config.batch_rows.max(1);
 
-    if let Ok(conn) = Connection::open_with_flags(
+    let conn = Connection::open_with_flags(
         archive_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-        && let Ok(mut stmt) = conn.prepare(
-            "SELECT edge_id, tick, actor_id, target_id, cause_edge_id, verb FROM provenance_edges ORDER BY edge_id ASC",
-        )
-    {
+    .map_err(|e| TranslateError::Sqlite(e.to_string()))?;
+
+    let mut stmt_opt = match conn.prepare(
+        "SELECT edge_id, tick, actor_id, target_id, cause_edge_id, verb FROM provenance_edges ORDER BY edge_id ASC",
+    ) {
+        Ok(s) => Some(s),
+        Err(e) if e.to_string().contains("no such table") => None,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(TranslateError::Sqlite(e.to_string()));
+        }
+    };
+
+    if let Some(ref mut stmt) = stmt_opt {
         let mut edge_ids = Vec::with_capacity(batch_cap);
         let mut ticks = Vec::with_capacity(batch_cap);
         let mut actors = Vec::with_capacity(batch_cap);

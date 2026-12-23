@@ -518,8 +518,15 @@ impl StructuralAssembly {
         let mut cavity_p = ATM_PRESSURE_PA;
         let mut thermal_torque = 0.0f32;
         if self.cache.sealed_cavity_vol_m3 > 0.0 && !self.nodes.is_empty() {
-            let t_boiler = clamp_finite(self.nodes[0].temp_k, 50.0, 5000.0);
-            let moles = (self.nodes[0].cavity_fluid.mass_kg() / 0.018).max(0.05);
+            let boiler_idx = self
+                .joints
+                .iter()
+                .find(|j| !j.snapped && j.kind == JointKind::SealedCavity)
+                .map(|j| j.a as usize)
+                .filter(|&i| i < self.nodes.len())
+                .unwrap_or(0);
+            let t_boiler = clamp_finite(self.nodes[boiler_idx].temp_k, 50.0, 5000.0);
+            let moles = (self.nodes[boiler_idx].cavity_fluid.mass_kg() / 0.018).max(0.05);
             let p_ideal = (moles * GAS_CONSTANT_R * t_boiler)
                 / self.cache.sealed_cavity_vol_m3.max(1e-4);
             cavity_p = clamp_finite(p_ideal, ATM_PRESSURE_PA, 1e8);
@@ -530,7 +537,7 @@ impl StructuralAssembly {
                 thermal_torque = clamp_finite(work_torque, 0.0, 1e5);
                 // first-law cooling proportional to extracted work
                 let cooling_k = clamp_finite((thermal_torque * dt) / (mass * 450.0).max(1.0), 0.0, (t_boiler - amb_t).max(0.0));
-                self.nodes[0].temp_k = clamp_finite(t_boiler - cooling_k, amb_t, 5000.0);
+                self.nodes[boiler_idx].temp_k = clamp_finite(t_boiler - cooling_k, amb_t, 5000.0);
             }
         }
         let relax = 1.0 - expf(-0.02 * dt);

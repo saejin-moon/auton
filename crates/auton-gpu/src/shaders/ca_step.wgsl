@@ -68,6 +68,9 @@ const NO_NEIGHBOR: u32 = 0xFFFFFFFFu;
 
 fn encode_ord_f32(v: f32) -> u32 {
     let bits = bitcast<u32>(v);
+    if ((bits & 0x7F800000u) == 0x7F800000u) {
+        return 0u;
+    }
     if ((bits & 0x80000000u) != 0u) {
         return ~bits;
     }
@@ -148,7 +151,7 @@ fn ca_step_main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 temp_flux = temp_flux + dt * 0.08;
             }
 
-            // conservative 0.25x inflow scaling
+            // conservative water flux
             if (nb_st.water_depth_m > 0.05) {
                 seepage = seepage + 0.005 * min(nb_st.water_depth_m, 1.0);
             }
@@ -159,7 +162,7 @@ fn ca_step_main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 water_flux = water_flux - min(st.water_depth_m * 0.25, drop_out * 0.1);
             }
             if (drop_in > 0.05 && nb_st.water_depth_m > 0.0) {
-                water_flux = water_flux + 0.25 * min(nb_st.water_depth_m * 0.25, drop_in * 0.1);
+                water_flux = water_flux + min(nb_st.water_depth_m * 0.25, drop_in * 0.1);
             }
 
             if (nb_st.pathogen_load > st.pathogen_load) {
@@ -218,16 +221,21 @@ fn ca_step_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         );
 
         let packed_pos = (ly << 16u) | lx;
+        // keeps exact 32-bit CaChunkPeak abi; re-check before storing pos
         let t_ord = encode_ord_f32(st.temperature_c);
-        let prev_t = atomicMax(&chunk_peaks[chunk_slot].max_temp_bits, t_ord);
-        if (t_ord > prev_t) {
-            atomicStore(&chunk_peaks[chunk_slot].max_temp_pos, packed_pos);
+        if (t_ord != 0u) {
+            let prev_t = atomicMax(&chunk_peaks[chunk_slot].max_temp_bits, t_ord);
+            if (t_ord > prev_t && atomicLoad(&chunk_peaks[chunk_slot].max_temp_bits) == t_ord) {
+                atomicStore(&chunk_peaks[chunk_slot].max_temp_pos, packed_pos);
+            }
         }
 
         let p_ord = encode_ord_f32(st.pathogen_load);
-        let prev_p = atomicMax(&chunk_peaks[chunk_slot].peak_path_bits, p_ord);
-        if (p_ord > prev_p) {
-            atomicStore(&chunk_peaks[chunk_slot].peak_path_pos, packed_pos);
+        if (p_ord != 0u) {
+            let prev_p = atomicMax(&chunk_peaks[chunk_slot].peak_path_bits, p_ord);
+            if (p_ord > prev_p && atomicLoad(&chunk_peaks[chunk_slot].peak_path_bits) == p_ord) {
+                atomicStore(&chunk_peaks[chunk_slot].peak_path_pos, packed_pos);
+            }
         }
     }
 

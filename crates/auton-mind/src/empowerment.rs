@@ -280,11 +280,17 @@ pub fn update_forward_slice(
             } else {
                 clamp_finite((prev_err - new_err).max(0.0), 0.0, 3.9)
             };
+            let prev_err_q = slot.err_q;
+            let mut new_err_q = pack_err(new_err);
+            // step down on ema rounding stall so error can decay to 0
+            if sample_err < prev_err && new_err_q == prev_err_q && prev_err_q > 0 {
+                new_err_q -= 1;
+            }
             slot.next_ctx_hash = post_ctx_hash;
             slot.last_tick = now_tick;
             slot.expected_q = pack_homeo(new_exp);
-            slot.prev_err_q = pack_err(prev_err);
-            slot.err_q = pack_err(new_err);
+            slot.prev_err_q = prev_err_q;
+            slot.err_q = new_err_q;
             slot.access_count = slot.access_count.saturating_add(1);
             slot.occ_bucket = 0x80 | bucket;
             return Ok(ForwardUpdate {

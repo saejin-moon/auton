@@ -204,14 +204,22 @@ pub fn bind_lexicon_slice(
 
     for entry in &mut lexicon[..active] {
         if entry.occupied() && entry.symbol_bits == symbol_bits && entry.expr_idx == expr_u8 {
-            let blended = 0.7 * entry.confidence() + 0.3 * clamp_finite(confidence, 0.0, 1.0);
-            *entry = LexiconEntry::pack(
+            let prev_q = entry.conf_occ & 0x7F;
+            let prev = entry.confidence();
+            let target = clamp_finite(confidence, 0.0, 1.0);
+            let blended = 0.7 * prev + 0.3 * target;
+            let mut next = LexiconEntry::pack(
                 symbol_bits,
                 expr_u8,
                 blended,
                 entry.uses.saturating_add(1),
                 now_tick,
             );
+            let next_q = next.conf_occ & 0x7F;
+            if target < prev && next_q == prev_q && prev_q > 0 {
+                next.conf_occ = 0x80 | (prev_q - 1);
+            }
+            *entry = next;
             return Ok(false);
         }
     }
