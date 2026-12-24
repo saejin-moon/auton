@@ -1059,7 +1059,7 @@ impl DirtySparseGrid {
                         ch.hot.pathogen_load[li] = if cur_t > 65.0 {
                             clamp_finite(cur_p * 0.5, 0.0, 10.0)
                         } else {
-                            clamp_finite(cur_p * 0.99, 0.0, 10.0)
+                            clamp_finite(cur_p * 0.997, 0.0, 10.0)
                         };
 
                         ch.hot.moisture_delta[li] =
@@ -1118,7 +1118,7 @@ impl DirtySparseGrid {
                             );
                             if !ablate_pathogens {
                                 dst_p[li] = clamp_finite(
-                                    src_p[li] + (sum_p / cnt - src_p[li]) * 0.06,
+                                    src_p[li] + (sum_p / cnt - src_p[li]) * 0.015,
                                     0.0,
                                     10.0,
                                 );

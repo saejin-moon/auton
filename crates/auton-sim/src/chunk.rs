@@ -537,11 +537,11 @@ pub(crate) fn process_chunk(
             if risk > 0.0 && rng.gen_bool(risk * shield * dt_days * 4.0) {
                 path_load = (path_load + 0.25).min(1.0);
             }
-            if path_load <= 0.01 && tile_temp_c > 16.0 && n >= 2 && rng.gen_bool(0.008 * dt_days.max(0.05)) {
-                path_load = 0.08;
+            if path_load <= 0.01 && tile_temp_c > 16.0 && n >= 2 && rng.gen_bool(0.015 * dt_days.max(0.05)) {
+                path_load = 0.14;
             }
             if path_load > 0.01 {
-                let shed = path_load * 0.06 * dt_days;
+                let shed = path_load * 0.18 * dt_days;
                 out.pathogen_sheds.push((li, shed));
                 imm = clamp_finite(imm + 0.22 * pheno.immune_strength * dt_days, 0.0, 1.0);
                 let clear = (0.14 * pheno.immune_strength + 0.35 * imm) * dt_days;
@@ -1185,7 +1185,9 @@ pub(crate) fn process_chunk(
                     need_promote = res.needs_promote;
                     inserted = res.slot.is_some();
                 }
+                // only promote options when trace is non-trivial and cap active options per agent
                 if need_promote
+                    && chunk.minds[i].opt_mask.count_ones() < 16
                     && let Ok(nh) = chunk.slab.options.promote(opt_h)
                 {
                     chunk.minds[i].handles.options = nh;

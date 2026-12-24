@@ -866,32 +866,90 @@ impl WorldSimInner {
         }
 
         all_new_assemblies.sort_by_key(|&(x, y, _, s, f)| (y, x, s, f));
+        let tm = self.config.scale.tile_meters.max(0.5);
         for (ax, ay, az, stratum_id, flags) in all_new_assemblies {
+            let wx_m = f32::from(ax) * tm;
+            let wy_m = f32::from(ay) * tm;
+            // extend an existing nearby assembly when within 2 tiles so settlements build multi-node machines
+            if let Some(existing) = self.assemblies.iter_mut().find(|a| {
+                (a.x_m - wx_m).abs() <= tm * 2.0
+                    && (a.y_m - wy_m).abs() <= tm * 2.0
+                    && a.nodes.len() < auton_ca::assembly::MAX_ASSEMBLY_NODES
+            }) {
+                let mut add_comp = auton_worldgen::StratumMineral::try_from_u8(stratum_id)
+                    .and_then(|m| auton_worldgen::stratum_to_matter_comp(m, 300.0).ok())
+                    .unwrap_or_else(|| {
+                        let mut c = auton_ca::element::MatterComp::default();
+                        let _ = c.try_add_element(auton_ca::element::Element::Zn as u8, 220.0);
+                        c
+                    });
+                if (flags & 2) != 0 {
+                    let _ = add_comp.try_add_element(auton_ca::element::Element::Cu as u8, 120.0);
+                }
+                let mut cavity = auton_ca::element::MatterComp::default();
+                if (flags & 1) != 0 {
+                    let _ = cavity.try_add_element(auton_ca::element::Element::H as u8, 8.0);
+                    let _ = cavity.try_add_element(auton_ca::element::Element::O as u8, 64.0);
+                }
+                let new_node = auton_ca::assembly::AssemblyNode {
+                    comp: add_comp,
+                    geom: auton_ca::geometry::PhysicalGeometry {
+                        volume_m3: 0.04,
+                        eccentricity: if (flags & 1) != 0 { 0.85 } else { 0.45 },
+                        hollowness: if (flags & 1) != 0 { 0.55 } else { 0.20 },
+                        ..auton_ca::geometry::PhysicalGeometry::default()
+                    },
+                    temp_k: if (flags & 1) != 0 { 385.0 } else { 300.0 },
+                    cavity_fluid: cavity,
+                    strain_m: 0.0,
+                };
+                if let Ok(ni) = existing.try_add_node(new_node) {
+                    let prev_i = ni.saturating_sub(1);
+                    let kind = match ni % 5 {
+                        0 => auton_ca::assembly::JointKind::SealedCavity,
+                        1 => auton_ca::assembly::JointKind::ConductiveTouch,
+                        2 => auton_ca::assembly::JointKind::AxleHinge,
+                        3 => auton_ca::assembly::JointKind::CompliantGap,
+                        _ => auton_ca::assembly::JointKind::FlexibleTether,
+                    };
+                    let _ = existing.try_bind(prev_i, ni, kind, 0.4, 4_500.0);
+                    existing.rebuild_topology_cache();
+                }
+                continue;
+            }
             if self.assemblies.len() >= MAX_WORLD_ASSEMBLIES {
                 break;
             }
             if let Ok(aid) = self.assembly_pool.insert(()) {
-                let tm = self.config.scale.tile_meters.max(0.5);
-                let mut asm = StructuralAssembly::new(aid, f32::from(ax) * tm, f32::from(ay) * tm, az);
-                let base_comp = auton_worldgen::StratumMineral::try_from_u8(stratum_id)
+                let mut asm = StructuralAssembly::new(aid, wx_m, wy_m, az);
+                let mut base_comp = auton_worldgen::StratumMineral::try_from_u8(stratum_id)
                     .and_then(|m| auton_worldgen::stratum_to_matter_comp(m, 400.0).ok())
                     .unwrap_or_else(|| {
                         let mut c = auton_ca::element::MatterComp::default();
-                        let _ = c.try_add_element(auton_ca::element::Element::Fe as u8, 400.0);
+                        let _ = c.try_add_element(auton_ca::element::Element::Zn as u8, 400.0);
                         c
                     });
+                if (flags & 2) != 0 {
+                    let _ = base_comp.try_add_element(auton_ca::element::Element::Zn as u8, 120.0);
+                }
                 let n0_geom = auton_ca::geometry::PhysicalGeometry {
                     volume_m3: 0.05,
-                    hollowness: if (flags & 1) != 0 { 0.45 } else { 0.15 },
+                    eccentricity: 0.65,
+                    hollowness: if (flags & 1) != 0 { 0.50 } else { 0.25 },
                     ..auton_ca::geometry::PhysicalGeometry::default()
                 };
                 let mut fluid = auton_ca::element::MatterComp::default();
                 let _ = fluid.try_add_element(auton_ca::element::Element::H as u8, 12.0);
                 let _ = fluid.try_add_element(auton_ca::element::Element::O as u8, 96.0);
+                if (flags & 2) != 0 {
+                    // trace ionic brine enables real galvanic emf across dissimilar metals
+                    let _ = fluid.try_add_element(auton_ca::element::Element::Na as u8, 4.0);
+                    let _ = fluid.try_add_element(auton_ca::element::Element::Cl as u8, 6.0);
+                }
                 let n0 = auton_ca::assembly::AssemblyNode {
                     comp: base_comp,
                     geom: n0_geom,
-                    temp_k: 298.15,
+                    temp_k: 340.0,
                     cavity_fluid: fluid,
                     strain_m: 0.0,
                 };
@@ -901,6 +959,7 @@ impl WorldSimInner {
                     comp: n1_comp,
                     geom: auton_ca::geometry::PhysicalGeometry {
                         volume_m3: 0.03,
+                        eccentricity: 0.55,
                         ..auton_ca::geometry::PhysicalGeometry::default()
                     },
                     temp_k: 295.15,
@@ -911,7 +970,7 @@ impl WorldSimInner {
                     let kind = if (flags & 2) != 0 {
                         auton_ca::assembly::JointKind::ConductiveTouch
                     } else {
-                        auton_ca::assembly::JointKind::Rigid
+                        auton_ca::assembly::JointKind::SealedCavity
                     };
                     let _ = asm.try_bind(i0, i1, kind, 0.5, 5_000.0);
                     asm.rebuild_topology_cache();
@@ -1039,7 +1098,6 @@ impl WorldSimInner {
             self.em_pulse_energy = sanitize_f32(self.em_pulse_energy * 0.5, 0.0);
         }
         if is_hour && !self.assemblies.is_empty() {
-            let env = auton_ca::assembly::AssemblyEnv::default();
             let inv_tm = if self.config.scale.tile_meters > 0.0 {
                 1.0 / self.config.scale.tile_meters
             } else {
@@ -1047,10 +1105,38 @@ impl WorldSimInner {
             };
             let max_x = f32::from(self.grid.width.saturating_sub(1));
             let max_y = f32::from(self.grid.height.saturating_sub(1));
+            let day_phase = ((t % TICKS_PER_DAY) as f32 / TICKS_PER_DAY as f32) * core::f32::consts::TAU;
+            let solar_flux = (day_phase.sin().max(0.0)) * 900.0;
             for asm in &mut self.assemblies {
-                let rep = asm.step_si(&env, 600.0);
                 let ax = (asm.x_m * inv_tm).clamp(0.0, max_x) as u16;
                 let ay = (asm.y_m * inv_tm).clamp(0.0, max_y) as u16;
+                let bt = self.grid.base.get(ax as usize, ay as usize);
+                let cx = (ax as usize) / CHUNK_DIM;
+                let cy = (ay as usize) / CHUNK_DIM;
+                let cidx = cy * (self.grid.chunks_x as usize) + cx;
+                let li = ((ay as usize) % CHUNK_DIM) * CHUNK_DIM + ((ax as usize) % CHUNK_DIM);
+                let (water_d, tile_t) = self
+                    .grid
+                    .active_chunks
+                    .get(cidx)
+                    .and_then(Option::as_ref)
+                    .map(|ch| (ch.hot.water_depth_m[li], ch.hot.temperature_c[li]))
+                    .unwrap_or((0.0, bt.temperature_mean_c() + seasonal_temp_offset_c));
+                let env = auton_ca::assembly::AssemblyEnv {
+                    ambient_temp_k: clamp_finite(tile_t + 273.15, 180.0, 420.0),
+                    solar_flux_w_m2: solar_flux,
+                    terrain_elev_m: bt.elevation_m(),
+                    water_depth_m: water_d,
+                    water_flow_m_s: (bt.river_discharge() * 0.20).min(3.0),
+                    wind_speed_m_s: 0.5 + 1.5 * ((ax as f32 * 0.03 + day_phase).sin().abs()),
+                    angle_of_attack_rad: 0.0,
+                    ..auton_ca::assembly::AssemblyEnv::default()
+                };
+                // subtle solar heating on exposed nodes drives steam cavity / thermal gradients
+                if solar_flux > 100.0 && let Some(n0) = asm.nodes.first_mut() {
+                    n0.temp_k = clamp_finite(n0.temp_k + solar_flux * 0.002, 180.0, 650.0);
+                }
+                let rep = asm.step_si(&env, 600.0);
                 if rep.circuit_current_a.is_finite() && rep.circuit_current_a > self.counters.max_current_a {
                     self.counters.max_current_a = rep.circuit_current_a;
                 }
@@ -1455,7 +1541,7 @@ where
     if !opts.resume || (start_year == 0 && sim.tick.get() == 0 && !mid_year) {
         let y0 = sim.collect_yearly_summary(0)?;
         let payload =
-            encode_sharded_year_inner(&sim, 0, &mut iframe, 1).map_err(SimError::Archive)?;
+            encode_sharded_year_inner(&sim, 0, &mut iframe, 3).map_err(SimError::Archive)?;
         let edges = prov.inner.drain_all();
         writer
             .send_year(0, y0.clone(), sim.yearly_peaks, payload, edges)
@@ -1492,7 +1578,7 @@ where
                 && sim.tick.get().is_multiple_of(opts.checkpoint_every_ticks)
             {
                 let kf = sim.to_dynamic_keyframe()?;
-                let blob = encode_keyframe_zst_inner(&kf, 1).map_err(SimError::Archive)?;
+                let blob = encode_keyframe_zst_inner(&kf, 3).map_err(SimError::Archive)?;
                 writer
                     .send_checkpoint(sim.tick.get(), year, blob)
                     .map_err(SimError::Archive)?;
@@ -1500,7 +1586,7 @@ where
         }
         let summary = sim.collect_yearly_summary(year)?;
         let payload =
-            encode_sharded_year_inner(&sim, year, &mut iframe, 1).map_err(SimError::Archive)?;
+            encode_sharded_year_inner(&sim, year, &mut iframe, 3).map_err(SimError::Archive)?;
         let edges = prov.inner.drain_all();
         writer
             .send_year(year, summary.clone(), sim.yearly_peaks, payload, edges)
