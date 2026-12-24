@@ -141,13 +141,50 @@ fn ensure_ca_chunk_seeded(
     }
 }
 
-fn build_local_ca_snapshot(grid: &DirtySparseGrid, cidx: usize) -> Option<LocalCaSnapshot> {
+fn build_local_ca_snapshot(
+    grid: &DirtySparseGrid,
+    cidx: usize,
+    cx: u16,
+    cy: u16,
+    assemblies: &[StructuralAssembly],
+    tile_meters: f32,
+    em_pulse_energy: f32,
+) -> Option<LocalCaSnapshot> {
     let ch = grid.active_chunks.get(cidx).and_then(Option::as_ref)?;
     let (elev_delta_m, wall_height) = if let Some(cold) = &ch.cold {
         (cold.elevation_delta_m, cold.solid_wall_height)
     } else {
         ([0.0; CHUNK_TILES], [0.0; CHUNK_TILES])
     };
+    let mut shelter_mask = [0u8; CHUNK_TILES];
+    let mut mount_mask = [0u8; CHUNK_TILES];
+    let mut em_pulse_here = false;
+    let inv_tm = if tile_meters > 0.0 { 1.0 / tile_meters } else { 1.0 };
+    let bx = (cx as i32) * (CHUNK_DIM as i32);
+    let by = (cy as i32) * (CHUNK_DIM as i32);
+    for asm in assemblies {
+        let tx = (asm.x_m * inv_tm) as i32 - bx;
+        let ty = (asm.y_m * inv_tm) as i32 - by;
+        if tx >= -1 && tx <= CHUNK_DIM as i32 && ty >= -1 && ty <= CHUNK_DIM as i32 {
+            let is_hollow = asm.nodes.iter().any(|n| n.geom.hollowness > 0.4);
+            if em_pulse_energy > 0.0 && asm.circuit_current_a.abs() > 0.01 {
+                em_pulse_here = true;
+            }
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let lx = tx + dx;
+                    let ly = ty + dy;
+                    if lx >= 0 && lx < CHUNK_DIM as i32 && ly >= 0 && ly < CHUNK_DIM as i32 {
+                        let li = (ly as usize) * CHUNK_DIM + (lx as usize);
+                        mount_mask[li] = 1;
+                        if is_hollow {
+                            shelter_mask[li] = 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
     Some(LocalCaSnapshot {
         water_depth_m: ch.hot.water_depth_m,
         temperature_c: ch.hot.temperature_c,
@@ -155,6 +192,9 @@ fn build_local_ca_snapshot(grid: &DirtySparseGrid, cidx: usize) -> Option<LocalC
         pathogen_load: ch.hot.pathogen_load,
         elev_delta_m,
         wall_height,
+        shelter_mask,
+        mount_mask,
+        em_pulse_here,
     })
 }
 
@@ -704,7 +744,15 @@ impl WorldSimInner {
                 if c.hot.is_empty() {
                     None
                 } else {
-                    build_local_ca_snapshot(&self.grid, idx)
+                    build_local_ca_snapshot(
+                        &self.grid,
+                        idx,
+                        c.cx,
+                        c.cy,
+                        &self.assemblies,
+                        self.config.scale.tile_meters,
+                        self.em_pulse_energy,
+                    )
                 }
             })
             .collect();
@@ -931,6 +979,7 @@ impl WorldSimInner {
                     });
                 if (flags & 2) != 0 {
                     let _ = base_comp.try_add_element(auton_ca::element::Element::Zn as u8, 120.0);
+                    base_comp.bond = auton_ca::element::BondPhase::Metallic;
                 }
                 let n0_geom = auton_ca::geometry::PhysicalGeometry {
                     volume_m3: 0.05,
@@ -955,6 +1004,7 @@ impl WorldSimInner {
                 };
                 let mut n1_comp = auton_ca::element::MatterComp::default();
                 let _ = n1_comp.try_add_element(auton_ca::element::Element::Cu as u8, 250.0);
+                n1_comp.bond = auton_ca::element::BondPhase::Metallic;
                 let n1 = auton_ca::assembly::AssemblyNode {
                     comp: n1_comp,
                     geom: auton_ca::geometry::PhysicalGeometry {
@@ -1158,7 +1208,32 @@ impl WorldSimInner {
                 if rep.em_pulse.is_some() {
                     self.counters.em_pulses_emitted =
                         self.counters.em_pulses_emitted.saturating_add(1);
+                    self.em_pulse_energy = sanitize_f32(self.em_pulse_energy + 0.5, 0.5);
                 }
+            }
+            // daily weathering/recycling of abandoned assemblies in empty chunks
+            if is_day {
+                let mut keep = Vec::with_capacity(self.assemblies.len());
+                let mut freed_ids = Vec::new();
+                for mut asm in self.assemblies.drain(..) {
+                    let ax = (asm.x_m * inv_tm).clamp(0.0, max_x) as usize;
+                    let ay = (asm.y_m * inv_tm).clamp(0.0, max_y) as usize;
+                    let cidx = (ay / CHUNK_DIM) * chunks_x + (ax / CHUNK_DIM);
+                    let empty_chunk = self.chunks.get(cidx).is_none_or(|c| c.hot.is_empty());
+                    if empty_chunk && asm.circuit_current_a.abs() < 0.01 {
+                        let _ = asm.pop_node();
+                    }
+                    let mass_kg = asm.cache.total_mass_kg;
+                    if asm.nodes.is_empty() || mass_kg < 0.05 {
+                        freed_ids.push(asm.id);
+                    } else {
+                        keep.push(asm);
+                    }
+                }
+                for fid in freed_ids {
+                    let _ = self.assembly_pool.remove(fid);
+                }
+                self.assemblies = keep;
             }
         }
         if let (Some(p), Some(start)) = (prof.as_deref_mut(), t_asm) {

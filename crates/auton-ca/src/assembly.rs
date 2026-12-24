@@ -372,7 +372,15 @@ impl StructuralAssembly {
             drag_cd_acc += area * (0.35 + 0.8 * (1.0 - node.geom.eccentricity.clamp(0.0, 1.0)));
             roll_mu_acc += node.geom.rolling_resistance_coeff(0.35);
 
-            if node.comp.bond == BondPhase::IonicBrine {
+            if node.comp.bond == BondPhase::IonicBrine
+                || (node.cavity_fluid.total_grams() > 0.0
+                    && (node.cavity_fluid.bond == BondPhase::IonicBrine
+                        || node.cavity_fluid.ids.iter().any(|&el| {
+                            el == crate::element::Element::Na as u8
+                                || el == crate::element::Element::Cl as u8
+                                || el == crate::element::Element::K as u8
+                        })))
+            {
                 has_brine = true;
             }
             if node.comp.bond == BondPhase::Metallic {

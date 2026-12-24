@@ -40,6 +40,9 @@ pub(crate) struct LocalCaSnapshot {
     pub pathogen_load: [f32; CHUNK_TILES],
     pub elev_delta_m: [f32; CHUNK_TILES],
     pub wall_height: [f32; CHUNK_TILES],
+    pub shelter_mask: [u8; CHUNK_TILES],
+    pub mount_mask: [u8; CHUNK_TILES],
+    pub em_pulse_here: bool,
 }
 
 /// snapshot of an agent's slab slices for safe cross-chunk migration
@@ -512,15 +515,17 @@ pub(crate) fn process_chunk(
             -20.0,
             60.0,
         );
+        let sheltered = ca.is_some_and(|c| c.shelter_mask[li] != 0);
         let t_err = (tile_temp_c - pheno.thermal_pref_c).abs();
         let mut integrity = chunk.hot[i].tissue_integrity();
         let mut pain = chunk.hot[i].pain();
         if t_err > pheno.thermal_span_c {
-            let excess = t_err - pheno.thermal_span_c;
+            let shelter_scale = if sheltered { 0.5 } else { 1.0 };
+            let excess = (t_err - pheno.thermal_span_c) * shelter_scale;
             chunk.hot[i].energy_kcal =
                 (chunk.hot[i].energy_kcal - excess * 4.2 * pheno.homeothermy * dt_days).max(0.0);
             integrity = (integrity - excess * 0.003 * dt_days).max(0.0);
-            pain = (pain + 0.05).min(1.0);
+            pain = (pain + 0.05 * shelter_scale).min(1.0);
         }
 
         let mut fatigue = clamp_finite(chunk.hot[i].fatigue() + 0.50 * dt_days, 0.0, 1.0);
@@ -532,7 +537,8 @@ pub(crate) fn process_chunk(
             path_load = 0.0;
             imm = 0.0;
         } else {
-            let risk = pathogen_exposure_risk(tile_pathogen, pheno.immune_strength, false);
+            let risk = pathogen_exposure_risk(tile_pathogen, pheno.immune_strength, false)
+                * if sheltered { 0.5 } else { 1.0 };
             let shield = (1.0 - 0.75 * imm).clamp(0.15, 1.0);
             if risk > 0.0 && rng.gen_bool(risk * shield * dt_days * 4.0) {
                 path_load = (path_load + 0.25).min(1.0);
@@ -684,7 +690,12 @@ pub(crate) fn process_chunk(
         let cur_drive = if abl.ablate_curiosity {
             0.0
         } else {
-            chunk.minds[i].recent_cp_ema
+            let em_boost = if !abl.ablate_beacon && ca.is_some_and(|c| c.em_pulse_here) {
+                0.04
+            } else {
+                0.0
+            };
+            (chunk.minds[i].recent_cp_ema + em_boost).min(1.0)
         };
 
         // choose motor primitive from real homeostatic drives + learned forward model
@@ -965,7 +976,14 @@ pub(crate) fn process_chunk(
         }
 
         if chosen_prim == MotorPrim::Move {
-            let stride_t = (dt_ticks as i32).clamp(1, 6);
+            let on_mount_tile = ca.is_some_and(|c| c.mount_mask[li] != 0);
+            if on_mount_tile {
+                chunk.hot[i].set_mounted(true);
+            } else if chunk.hot[i].is_mounted() && tile_water < 0.05 {
+                chunk.hot[i].set_mounted(false);
+            }
+            let mount_bonus = i32::from(chunk.hot[i].is_mounted());
+            let stride_t = (dt_ticks as i32).clamp(1, 6).saturating_add(mount_bonus);
             let mut best_tx = ax;
             let mut best_ty = ay;
             let mut best_z = tile_elev;
